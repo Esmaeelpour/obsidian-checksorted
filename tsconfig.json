@@ -7,7 +7,6 @@
     "target": "ES2018",
     "allowSyntheticDefaultImports": true,
     "moduleResolution": "node",
-    "importHelpers": true,
     "isolatedModules": true,
     "strictNullChecks": true,
     "lib": ["DOM", "ES2021"]
