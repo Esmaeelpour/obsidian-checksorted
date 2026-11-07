@@ -9,6 +9,7 @@ import {
 	Notice,
 	Plugin,
 	TFile,
+	editorLivePreviewField,
 } from "obsidian";
 import { RangeSetBuilder } from "@codemirror/state";
 import {
@@ -53,31 +54,37 @@ export default class CheckSortedPlugin extends Plugin {
 	// Files whose checkbox was just toggled in Reading view, with the click time.
 	private pendingReadingToggles = new Map<string, number>();
 
+	// The task checkbox in an editor line (live preview) that a click landed on,
+	// and the editor containing it. Checkboxes anywhere else — Reading view, the
+	// Properties panel, Bases, other plugins — are left alone.
+	private editorCheckboxAt(evt: MouseEvent): { cmLine: Element; editor: Editor; cm: EditorView } | null {
+		const target = evt.target as HTMLElement | null;
+		if (!target?.matches?.("input.task-list-item-checkbox")) return null;
+		const cmLine = target.closest(".cm-line");
+		if (!cmLine) return null;
+
+		let found: { cmLine: Element; editor: Editor; cm: EditorView } | null = null;
+		this.app.workspace.iterateAllLeaves((leaf) => {
+			const view = leaf.view;
+			if (found || !(view instanceof MarkdownView) || !view.containerEl.contains(cmLine)) return;
+			// Obsidian exposes the underlying CodeMirror view on the editor.
+			const cm = (view.editor as Editor & { cm?: EditorView }).cm;
+			if (cm?.contentDOM.contains(cmLine)) found = { cmLine, editor: view.editor, cm };
+		});
+		return found;
+	}
+
 	private handleCheckboxMouseDown = (evt: MouseEvent) => {
 		if (!(evt.ctrlKey || evt.metaKey)) return;
 
-		const target = evt.target as HTMLElement;
-		if (!target) return;
-
-		const isCheckboxInput = target.tagName === "INPUT" && (target as HTMLInputElement).type === "checkbox";
-		const isCheckboxClass = target.classList.contains("task-list-item-checkbox");
-		if (!isCheckboxInput && !isCheckboxClass) return;
-
-		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-		if (!view || !view.editor) return;
-
-		const editor = view.editor;
-		// Obsidian exposes the underlying CodeMirror view on the editor.
-		const cm = (editor as Editor & { cm?: EditorView }).cm;
-		if (!cm) return;
+		const hit = this.editorCheckboxAt(evt);
+		if (!hit) return;
+		const { cmLine, editor, cm } = hit;
 
 		evt.preventDefault();
 		evt.stopPropagation();
 
 		try {
-			const cmLine = target.closest(".cm-line");
-			if (!cmLine) return;
-
 			const pos = cm.posAtDOM(cmLine);
 			const lineNum = editor.offsetToPos(pos).line;
 			const lineText = editor.getLine(lineNum);
@@ -112,18 +119,13 @@ export default class CheckSortedPlugin extends Plugin {
 		});
 	};
 
+	// Swallow the click that follows a handled Ctrl/Cmd+mousedown so the
+	// checkbox doesn't also toggle normally.
 	private handleCheckboxClick = (evt: MouseEvent) => {
 		if (!(evt.ctrlKey || evt.metaKey)) return;
-
-		const target = evt.target as HTMLElement;
-		if (!target) return;
-
-		const isCheckboxInput = target.tagName === "INPUT" && (target as HTMLInputElement).type === "checkbox";
-		const isCheckboxClass = target.classList.contains("task-list-item-checkbox");
-		if (isCheckboxInput || isCheckboxClass) {
-			evt.preventDefault();
-			evt.stopPropagation();
-		}
+		if (!this.editorCheckboxAt(evt)) return;
+		evt.preventDefault();
+		evt.stopPropagation();
 	};
 
 	async onload() {
@@ -205,7 +207,7 @@ export default class CheckSortedPlugin extends Plugin {
 						this.returnUncheckedItems(view.editor, true);
 						this.moveCompletedItems(view.editor);
 					} else {
-						new Notice("No active markdown file.");
+						new Notice("No active Markdown file.");
 					}
 				}
 			);
@@ -224,12 +226,21 @@ export default class CheckSortedPlugin extends Plugin {
 				this.settings.autoMove = !this.settings.autoMove;
 				await this.saveSettings();
 				this.refreshStatusBar();
+				this.resetAutoMoveTracking();
 			});
 			this.refreshStatusBar();
 		} else if (!this.settings.showStatusBar && this.statusBarEl) {
 			this.statusBarEl.remove();
 			this.statusBarEl = null;
 		}
+	}
+
+	// Start tracking from the active note's current cursor and checkboxes, so
+	// that turning auto-move back on doesn't treat old edits as new changes.
+	resetAutoMoveTracking(): void {
+		const editor = this.app.workspace.getActiveViewOfType(MarkdownView)?.editor;
+		this.lastCursorLine = editor ? editor.getCursor().line : -1;
+		this.lastCheckboxSnapshot = editor ? this.getCheckboxSnapshot(editor.getValue()) : "";
 	}
 
 	refreshStatusBar(): void {
@@ -261,6 +272,9 @@ export default class CheckSortedPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("editor-change", () => {
 				if (this.isProcessing) return;
+				// Nothing to track while auto-move is off; resetAutoMoveTracking()
+				// picks up the current state when it is switched back on.
+				if (!this.settings.autoMove) return;
 
 				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 				if (!view) return;
@@ -286,8 +300,6 @@ export default class CheckSortedPlugin extends Plugin {
 					headerLine >= 0 &&
 					prevCursorLine > headerLine &&
 					currentLine <= headerLine;
-
-				if (!this.settings.autoMove) return;
 
 				if (this.settings.sortMethod === "global") {
 					if (exitedCompleted || checkboxChanged) {
@@ -501,45 +513,33 @@ export default class CheckSortedPlugin extends Plugin {
 	private sortItemsInPlace(editor: Editor, silent = false): void {
 		const content = editor.getValue();
 		const cursor = editor.getCursor();
-		const tag = `___CS_CURSOR_TAG___${Math.random()}`;
 
-		const lines = content.split("\n");
-		if (cursor.line < lines.length) {
-			const line = lines[cursor.line];
-			lines[cursor.line] = line.slice(0, cursor.ch) + tag + line.slice(cursor.ch);
-		}
-		const taggedContent = lines.join("\n");
-
-		const sortedTaggedContent = this.sortItemsInPlaceContent(taggedContent);
-
-		const sortedLines = sortedTaggedContent.split("\n");
-		let newCursorLine = cursor.line;
-		let newCursorCh = cursor.ch;
-		for (let i = 0; i < sortedLines.length; i++) {
-			const idx = sortedLines[i].indexOf(tag);
-			if (idx !== -1) {
-				newCursorLine = i;
-				newCursorCh = idx;
-				sortedLines[i] = sortedLines[i].replace(tag, "");
-				break;
-			}
-		}
-		const finalContent = sortedLines.join("\n");
+		// The cursor follows its line by tracking where each line ends up.
+		const sorted = this.sortLinesInPlace(content);
+		const finalContent = sorted.lines.join("\n");
 
 		if (finalContent === content) {
 			if (!silent) new Notice("List is already sorted.");
 			return;
 		}
 
+		const newCursorLine = Math.max(0, sorted.src.indexOf(cursor.line));
 		this.isProcessing = true;
 		this.setValuePreservingScroll(editor, finalContent, newCursorLine);
-		editor.setCursor({ line: newCursorLine, ch: newCursorCh });
+		editor.setCursor({ line: newCursorLine, ch: cursor.ch });
 		this.isProcessing = false;
 	}
 
 	private sortItemsInPlaceContent(content: string): string {
+		return this.sortLinesInPlace(content).lines.join("\n");
+	}
+
+	// Sorts each list so completed items sink below open ones, keeping every item
+	// with its children. Returns the new lines and, for each, its original index.
+	private sortLinesInPlace(content: string): { lines: string[]; src: number[] } {
 		const lines = content.split("\n");
-		let outLines: string[] = [];
+		const outLines: string[] = [];
+		const outSrc: number[] = [];
 		const listItemRegex = /^([ \t]*)([-*+]|\d+\.) (?:\[([ xX/])\] )?(.*)$/;
 
 		interface Node {
@@ -554,7 +554,8 @@ export default class CheckSortedPlugin extends Plugin {
 		let i = 0;
 		while (i < lines.length) {
 			if (listItemRegex.test(lines[i])) {
-				let blockLines: string[] = [];
+				const blockStart = i;
+				const blockLines: string[] = [];
 				while (i < lines.length) {
 					const line = lines[i];
 					if (line.trim() === "") {
@@ -645,16 +646,18 @@ export default class CheckSortedPlugin extends Plugin {
 				const flatten = (node: Node) => {
 					for (const child of node.children) {
 						outLines.push(child.originalLine);
+						outSrc.push(blockStart + child.order);
 						flatten(child);
 					}
 				};
 				flatten(root);
 			} else {
 				outLines.push(lines[i]);
+				outSrc.push(i);
 				i++;
 			}
 		}
-		return outLines.join("\n");
+		return { lines: outLines, src: outSrc };
 	}
 
 	// Called by CheckboxSuggest when an autocomplete suggestion is accepted.
@@ -1027,12 +1030,31 @@ export default class CheckSortedPlugin extends Plugin {
 		cursorLine?: number
 	): void {
 		const scroll = editor.getScrollInfo();
-		editor.setValue(content);
+		const before = editor.getValue();
+		const oldCursor = editor.getCursor();
+		const oldLineText = editor.getLine(oldCursor.line);
+
+		// Rewrite only the lines that changed rather than the whole note, as one
+		// undoable step, so folds and everything between the moved lines stay put.
+		if (before !== content) {
+			editor.transaction({
+				changes: lineChanges(before, content).map((c) => ({
+					from: editor.offsetToPos(c.from),
+					to: editor.offsetToPos(c.to),
+					text: c.text,
+				})),
+			});
+		}
+
 		const line = Math.min(
 			cursorLine ?? editor.getCursor().line,
 			editor.lineCount() - 1
 		);
-		editor.setCursor({ line, ch: editor.getLine(line).length });
+		// Keep the cursor's column while it is still on the same text; if its line
+		// moved away, put it at the end of the line it lands on.
+		const text = editor.getLine(line);
+		const ch = text === oldLineText ? Math.min(oldCursor.ch, text.length) : text.length;
+		editor.setCursor({ line, ch });
 		this.lastCursorLine = line;
 		this.lastCheckboxSnapshot = this.getCheckboxSnapshot(content);
 		window.requestAnimationFrame(() => {
@@ -1123,6 +1145,98 @@ function dedent(lines: DocLine[], width: number): DocLine[] {
 		}
 		return { text: line.text.slice(i), src: line.src };
 	});
+}
+
+// The minimal set of whole-line edits that turns `before` into `after`, as
+// character offsets into `before` (all relative to the original text). Lines
+// that stay the same are never touched, not even their line breaks, so folds
+// and decorations around them survive. Uses Myers' diff, falling back to one
+// replacement when the texts are very different.
+function lineChanges(before: string, after: string): { from: number; to: number; text: string }[] {
+	const a = before.split("\n");
+	const b = after.split("\n");
+	const starts = [0];
+	for (const line of a) starts.push(starts[starts.length - 1] + line.length + 1);
+
+	// Replace lines a[i0..i1) with b[j0..j1).
+	const edit = (i0: number, i1: number, j0: number, j1: number) => {
+		const lines = b.slice(j0, j1);
+		if (i1 < a.length) return { from: starts[i0], to: starts[i1], text: lines.map((l) => `${l}\n`).join("") };
+		// At the end of the note: hang the edit off the previous line's break, so
+		// that line itself (often the edge of a fold) is left alone.
+		if (i0 > 0) return { from: starts[i0] - 1, to: before.length, text: lines.map((l) => `\n${l}`).join("") };
+		return { from: 0, to: before.length, text: lines.join("\n") };
+	};
+
+	// Common leading and trailing lines never need touching.
+	let head = 0;
+	while (head < a.length && head < b.length && a[head] === b[head]) head++;
+	let tail = 0;
+	while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+	const x0 = a.slice(head, a.length - tail);
+	const y0 = b.slice(head, b.length - tail);
+
+	const n = x0.length;
+	const m = y0.length;
+	const max = n + m;
+	const MAX_EDITS = 500;
+	const whole = [edit(head, a.length - tail, head, b.length - tail)];
+	if (n === 0 || m === 0) return whole;
+
+	// Forward pass, keeping each round's furthest-reaching paths for backtracking.
+	const trace: number[][] = [];
+	let v = new Array<number>(2 * max + 2).fill(0);
+	let found = false;
+	for (let d = 0; d <= Math.min(max, MAX_EDITS) && !found; d++) {
+		trace.push(v.slice());
+		for (let k = -d; k <= d; k += 2) {
+			let x = k === -d || (k !== d && v[k - 1 + max] < v[k + 1 + max]) ? v[k + 1 + max] : v[k - 1 + max] + 1;
+			let y = x - k;
+			while (x < n && y < m && x0[x] === y0[y]) { x++; y++; }
+			v[k + max] = x;
+			if (x >= n && y >= m) { found = true; break; }
+		}
+	}
+	if (!found) return whole;
+
+	// Walk back to mark which lines of `before` and `after` are kept.
+	const keptA = new Array<boolean>(n).fill(false);
+	const keptB = new Array<boolean>(m).fill(false);
+	let x = n;
+	let y = m;
+	for (let d = trace.length - 1; d >= 0; d--) {
+		v = trace[d];
+		const k = x - y;
+		const prevK = k === -d || (k !== d && v[k - 1 + max] < v[k + 1 + max]) ? k + 1 : k - 1;
+		const prevX = v[prevK + max];
+		const prevY = prevX - prevK;
+		while (x > prevX && y > prevY) { keptA[--x] = true; keptB[--y] = true; }
+		x = prevX;
+		y = prevY;
+	}
+
+	// Group runs of removed/inserted lines into edits.
+	const changes: { from: number; to: number; text: string }[] = [];
+	let i = 0;
+	let j = 0;
+	while (i < n || j < m) {
+		if (i < n && j < m && keptA[i] && keptB[j]) { i++; j++; continue; }
+		const i0 = i;
+		const j0 = j;
+		while (i < n && !keptA[i]) i++;
+		while (j < m && !keptB[j]) j++;
+		const next = edit(head + i0, head + i, head + j0, head + j);
+		const prev = changes[changes.length - 1];
+		// An edit at the very end can start where the previous one stops (after an
+		// empty line); merge them so no two edits share a position.
+		if (prev && next.from <= prev.to) {
+			prev.text += before.slice(prev.to, next.from) + next.text;
+			prev.to = Math.max(prev.to, next.to);
+		} else {
+			changes.push(next);
+		}
+	}
+	return changes;
 }
 
 interface DocResult {
@@ -1326,7 +1440,9 @@ class DateStampWidget extends WidgetType {
 }
 
 // Editor extension that replaces the "✅ <date>" stamp with a widget so the
-// date is immune to strikethrough inherited from [x] task lines.
+// date is immune to strikethrough inherited from [x] task lines. Like other
+// live preview rendering, it steps aside in Source mode and on the line being
+// edited, so the date stays editable as plain text.
 function dateStampExtension(plugin: CheckSortedPlugin) {
 	const checkedLine = /^\s*[-*+] \[[xX]\] /;
 
@@ -1339,19 +1455,31 @@ function dateStampExtension(plugin: CheckSortedPlugin) {
 			}
 
 			update(update: ViewUpdate) {
-				if (update.docChanged || update.viewportChanged) {
+				const modeChanged =
+					update.startState.field(editorLivePreviewField, false) !==
+					update.state.field(editorLivePreviewField, false);
+				if (update.docChanged || update.viewportChanged || update.selectionSet || modeChanged) {
 					this.decorations = this.build(update.view);
 				}
 			}
 
 			build(view: EditorView): DecorationSet {
 				const builder = new RangeSetBuilder<Decoration>();
+				if (!view.state.field(editorLivePreviewField, false)) return builder.finish();
+
+				const doc = view.state.doc;
+				const editingLines = new Set<number>();
+				for (const range of view.state.selection.ranges) {
+					for (let n = doc.lineAt(range.from).number; n <= doc.lineAt(range.to).number; n++) {
+						editingLines.add(n);
+					}
+				}
 
 				for (const { from, to } of view.visibleRanges) {
 					let pos = from;
 					while (pos <= to) {
 						const line = view.state.doc.lineAt(pos);
-						if (checkedLine.test(line.text)) {
+						if (checkedLine.test(line.text) && !editingLines.has(line.number)) {
 							// Only match the plugin-generated stamp: " ✅ <date>" at end of line
 							const stampIdx = line.text.search(/ ✅ \S/);
 							if (stampIdx !== -1) {

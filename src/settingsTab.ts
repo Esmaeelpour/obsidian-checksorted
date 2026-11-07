@@ -172,7 +172,10 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 
 		if (key === "showIcon") this.plugin.updateRibbonIcon();
 		else if (key === "showStatusBar") this.plugin.updateStatusBar();
-		else if (key === "autoMove") this.plugin.refreshStatusBar();
+		else if (key === "autoMove") {
+			this.plugin.refreshStatusBar();
+			this.plugin.resetAutoMoveTracking();
+		}
 		else if (key === "showDeleteButton" || key === "touchDeleteButton") this.app.workspace.updateOptions();
 
 		// Settings that show or hide other settings.
