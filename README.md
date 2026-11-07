@@ -122,6 +122,7 @@ Unchecking an item in the completed area automatically returns it to the main li
 
 | Setting | Default | Description |
 |---|---|---|
+| Sort method | Global completed area | Move completed items into one completed section at the bottom of the note, or sort each list in place so completed items sink below open ones |
 | Header level | H2 | Heading level for the completed section |
 | Header name | `Completed` | Text of the completed section heading |
 | Show ribbon icon | On | Display the trigger icon in the left sidebar |
@@ -142,22 +143,11 @@ Unchecking an item in the completed area automatically returns it to the main li
 
 ### From Community Plugins
 
-Once approved, CheckSorted will be installable directly from Obsidian:
-
 1. Open **Settings → Community Plugins** and click **Browse**
 2. Search for **CheckSorted**
 3. Click **Install**, then **Enable**
 
-### Using BRAT
-
-[BRAT](https://github.com/TfTHacker/obsidian42-brat) lets you install plugins directly from GitHub before community store approval.
-
-1. Install **BRAT** from the Obsidian community plugins
-2. Open BRAT settings and click **Add Beta Plugin**
-3. Paste this URL: `https://github.com/Esmaeelpour/obsidian-checksorted`
-4. Enable **CheckSorted** in **Settings → Community Plugins**
-
-BRAT will also handle updates automatically.
+Requires Obsidian 1.13 or later. Older versions of Obsidian are offered CheckSorted 1.1.7, the last release that supports them.
 
 ### Manual
 

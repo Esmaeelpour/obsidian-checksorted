@@ -25,6 +25,10 @@ npm install
 
 - `npm run dev` — rebuilds `main.js` in watch mode (with inline source maps)
 - `npm run build` — type-checks and builds a production `main.js`
+- `npm run lint` — checks the source with the same rules the Obsidian community directory scans releases with
+- `npm test` — runs the sorting tests against the built `main.js` (run `npm run build` first). They include a comparison against release 1.1.9 on thousands of random notes, which downloads that release's `main.js` once into `tests/.cache/`.
+
+GitHub Actions runs lint, build and tests on every push and pull request, and again before publishing a release.
 
 Source lives in `src/` (`main.ts` for the plugin, `settingsTab.ts` for the settings UI) and styles in `styles.css`.
 
@@ -49,7 +53,8 @@ Please check your change in both **live preview** and **reading view**, and in a
 ## Pull requests
 
 - Keep each PR focused on one change and describe what it does and how you tested it.
-- Make sure `npm run build` passes.
+- Make sure `npm run lint`, `npm run build` and `npm test` pass.
+- With the optional settings off, sorting must keep behaving exactly like before; the comparison test checks this.
 - Don't bump the version or commit `main.js`; releases are cut by the maintainer.
 
 ## Releasing (maintainers)
