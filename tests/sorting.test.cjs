@@ -76,6 +76,25 @@ check("nothing to do leaves the note unchanged", () => {
 	assert.equal(p.autoSortContent(input), input);
 });
 
+// ---- Autocomplete ----
+
+check("a picked suggestion brings its notes along when sub-tasks are kept", () => {
+	const { fakeEditor } = require("./helpers.cjs");
+	const input = L("- [ ] A", "    - [ ] Milk", "        whole", "- [ ] B", "    - [ ] mi");
+	const editor = fakeEditor(input, 4, 12);
+	p.applyCheckboxSuggestion(editor, 1, 4, "Milk");
+	assert.equal(editor.getValue(), L("- [ ] A", "- [ ] B", "    - [ ] Milk", "        whole"));
+	assert.equal(editor.getCursor().line, 2);
+});
+
+check("a picked suggestion moves only its own line when sub-tasks are not kept", () => {
+	const { fakeEditor } = require("./helpers.cjs");
+	const input = L("- [ ] mi", "- [ ] Milk", "    whole");
+	const editor = fakeEditor(input, 0, 8);
+	plugin({ keepSubtasks: false }).applyCheckboxSuggestion(editor, 1, 0, "Milk");
+	assert.equal(editor.getValue(), L("- [ ] Milk", "    whole"));
+});
+
 // ---- How changes are written to the editor (both modes) ----
 
 for (const keepSubtasks of [false, true]) {

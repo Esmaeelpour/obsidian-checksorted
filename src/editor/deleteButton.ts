@@ -1,3 +1,4 @@
+import { foldedRanges } from "@codemirror/language";
 import { RangeSetBuilder } from "@codemirror/state";
 import {
 	Decoration,
@@ -7,6 +8,7 @@ import {
 	ViewUpdate,
 	WidgetType,
 } from "@codemirror/view";
+import { editorInfoField } from "obsidian";
 import type CheckSortedPlugin from "../main";
 
 // A clickable "×" rendered at the end of a checkbox line that deletes that line.
@@ -57,7 +59,8 @@ export function deleteButtonExtension(plugin: CheckSortedPlugin) {
 			}
 
 			update(update: ViewUpdate) {
-				if (update.docChanged || update.viewportChanged) {
+				const foldsChanged = foldedRanges(update.startState) !== foldedRanges(update.state);
+				if (update.docChanged || update.viewportChanged || foldsChanged) {
 					this.decorations = this.build(update.view);
 				}
 			}
@@ -66,11 +69,28 @@ export function deleteButtonExtension(plugin: CheckSortedPlugin) {
 				const builder = new RangeSetBuilder<Decoration>();
 				if (!plugin.settings.showDeleteButton) return builder.finish();
 
+				// No buttons in a note that has CheckSorted turned off.
+				const doc = view.state.doc;
+				const head = doc.line(1).text.trim() === "---" ? doc.sliceString(0, 20000) : "";
+				const path = view.state.field(editorInfoField, false)?.file?.path;
+				if (plugin.isOffNote(head, path)) return builder.finish();
+
+				// No button for a line hidden in a folded section: it would show
+				// next to the fold and delete a task the user cannot see.
+				const folds = foldedRanges(view.state);
+				const isHidden = (pos: number) => {
+					let hidden = false;
+					folds.between(pos, pos, (from, to) => {
+						if (from < pos && pos <= to) hidden = true;
+					});
+					return hidden;
+				};
+
 				for (const { from, to } of view.visibleRanges) {
 					let pos = from;
 					while (pos <= to) {
 						const line = view.state.doc.lineAt(pos);
-						if (checkbox.test(line.text)) {
+						if (checkbox.test(line.text) && !isHidden(line.to)) {
 							builder.add(
 								line.to,
 								line.to,

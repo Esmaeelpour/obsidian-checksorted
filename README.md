@@ -41,6 +41,42 @@ becomes
 
 Turn on **Auto-move in Reading view** and ticking a box while reading a note sorts it just like in the editor.
 
+#### Shopping lists you reuse
+
+Turn a note into a shopping list and it works like a list you keep coming back to, for groceries, packing or errands. Tick an item and it drops into a folded history at the bottom, newest first. Need it again? Start typing and autocomplete offers it from the history; pick it and it is back on the list. Every item is kept only once, so the history never fills up with ten copies of "Milk".
+
+```markdown
+---
+checksorted: shopping-list
+---
+- [ ] Eggs
+- [ ] Bread
+
+## Completed
+- [x] Milk
+    lactose free
+- [x] Coffee
+```
+
+- **Start one** with the command **Create shopping list**, or turn the current note into one with **Toggle shopping list for current note**. Both just set the `checksorted: shopping-list` property; remove it and the note behaves like any other.
+- **The history stays folded** so you only see what is left to get. Click the arrow next to the heading to look inside.
+- **Notes travel with their item.** Anything indented under an item comes back with it.
+- **No duplicates.** Add an item that is already on the list and the line you just typed stays while the older one goes (you can turn this off). Nothing happens to a line while you are still typing it.
+- **Made for the store.** Ticking works in Reading view on a phone, and these notes always sort themselves, whatever your other settings are.
+
+The note stays plain Markdown: without CheckSorted it is simply a task list with a Completed heading.
+
+#### On or off, per note and per folder
+
+CheckSorted works everywhere by default, and you decide where it should not.
+
+- **One note:** right-click it and choose **Turn CheckSorted off for this note**, or run the command **Turn on or off for current note**. This sets the property `checksorted: off`. In that note nothing is sorted, suggested or added to the editor.
+- **A folder:** right-click it and choose **Turn CheckSorted off in this folder**. Every note inside is then left alone, at any depth. A folder inside it can be turned back on the same way, and the closest folder decides.
+- **Only a few folders:** in **Settings → Notes and folders**, turn off the whole vault and list the folders where CheckSorted should work.
+- **A note always has the last word:** `checksorted: on` keeps a note working inside a folder that is off.
+
+Kanban boards and Excalidraw drawings are other plugins' data stored as Markdown, so CheckSorted always leaves them alone.
+
 #### Sync both ways in one click
 
 The sidebar ribbon runs a full pass: completed tasks move down, anything you un-ticked moves back up, and leftover empty checkboxes are swept away; so neither list ever drifts out of sync.
@@ -82,6 +118,10 @@ All commands are available via the Command Palette (`Ctrl/Cmd + P`):
 | **Move completed items to completed area** | Moves all `- [x]` items from your note body into the completed section |
 | **Restore all items from completed area** | Unchecks all items and moves them back to the note body |
 | **Clear completed area** | Deletes the completed section and all items in it |
+| **Create shopping list** | Creates a new note set up as a shopping list |
+| **Toggle shopping list for current note** | Turns the current note into a shopping list, or back into an ordinary note |
+| **Remove duplicate items** | In a shopping list, merges items that appear more than once |
+| **Turn on or off for current note** | Turns CheckSorted off for the current note, or back on |
 
 You can assign custom hotkeys to any of these in **Settings → Hotkeys**.
 
@@ -136,6 +176,9 @@ Unchecking an item in the completed area automatically returns it to the main li
 | Date stamp | Off | Append `✅ <date>` when items are moved |
 | Date format | `YYYY-MM-DD` | [Moment.js](https://momentjs.com/docs/#/displaying/format/) format for the stamp |
 | New items order | Append | Add new completed items at the bottom or top of the section |
+| Merge duplicate items | On | In shopping lists: when you add an item that is already on the list, keep the new line and remove the older one |
+
+Shopping lists follow their own rules for some of these: auto-move is always on (also in Reading view), new items go to the top of the history, sub-tasks and notes stay with their item, and no date stamp is added.
 
 ---
 

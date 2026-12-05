@@ -37,8 +37,10 @@ Styles are in `styles.css`. Source lives in `src/`:
   - `completedArea.ts`: sorting with "Keep sub-tasks with their parent" on.
   - `legacy.ts`: the 1.1.x rules, used while that setting is off. This file is frozen: the comparison test checks it against release 1.1.9.
   - `inPlace.ts`: the "In-place list sorting" method.
+  - `list.ts`, `duplicates.ts`: the extra rules for shopping lists (each item kept once).
   - `lines.ts`, `heading.ts`, `diff.ts`, `autoSort.ts`, `suggestion.ts`, `context.ts`: shared helpers.
-- `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, and writing changes back to the editor).
+- `profile.ts`: what CheckSorted does in each note. The note's `checksorted` property (`off`, `on` or `shopping-list`) and the folder rules in the settings resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
+- `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, folding the completed area, and writing changes back to the editor).
 - `readingView.ts`: auto-move in Reading view.
 - `suggest.ts`: task autocomplete.
 - `settings.ts`, `settingsTab.ts`: the settings and their screen.

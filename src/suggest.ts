@@ -20,9 +20,23 @@ interface CheckboxSuggestion {
 export class CheckboxSuggest extends EditorSuggest<CheckboxSuggestion> {
 	private plugin: CheckSortedPlugin;
 
+	// Whether the popup is on screen right now. While it is, the text on the
+	// line may still be replaced by a suggestion.
+	showing = false;
+
 	constructor(plugin: CheckSortedPlugin) {
 		super(plugin.app);
 		this.plugin = plugin;
+	}
+
+	open(): void {
+		super.open();
+		this.showing = true;
+	}
+
+	close(): void {
+		super.close();
+		this.showing = false;
 	}
 
 	onTrigger(
@@ -30,6 +44,7 @@ export class CheckboxSuggest extends EditorSuggest<CheckboxSuggestion> {
 		editor: Editor
 	): EditorSuggestTriggerInfo | null {
 		if (!this.plugin.settings.autocomplete) return null;
+		if (this.plugin.isOffFor(editor)) return null;
 
 		const line = editor.getLine(cursor.line);
 		const prefix = /^\s*[-*+] \[[ xX/]\] /.exec(line);

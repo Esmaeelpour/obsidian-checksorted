@@ -14,6 +14,25 @@ export interface CheckSortedSettings {
 	keepSubtasks: boolean;
 	readingViewAutoMove: boolean;
 	touchDeleteButton: boolean;
+	// Added in 1.3.0. Only affects notes turned into shopping lists.
+	shoppingMergeDuplicates: boolean;
+	// Folder rules: where CheckSorted is off, and folders inside those where it
+	// is on again. Paths without a trailing slash; "/" is the whole vault.
+	offFolders: string[];
+	onFolders: string[];
+}
+
+// The settings in effect for one note: the global settings, with the note's
+// profile (if it has one) applied on top. See profile.ts.
+export interface EffectiveSettings extends CheckSortedSettings {
+	// The note's profile, or null for an ordinary note.
+	profile: "shopping-list" | "off" | null;
+	// Keep each item only once in the completed area.
+	dedupeCompleted: boolean;
+	// When an item is added that is already on the open list, keep the new one.
+	mergeActiveDuplicates: boolean;
+	// Keep the completed area folded.
+	collapseCompleted: boolean;
 }
 
 export const DEFAULT_SETTINGS: CheckSortedSettings = {
@@ -31,4 +50,7 @@ export const DEFAULT_SETTINGS: CheckSortedSettings = {
 	keepSubtasks: false,
 	readingViewAutoMove: false,
 	touchDeleteButton: false,
+	shoppingMergeDuplicates: true,
+	offFolders: [],
+	onFolders: [],
 };

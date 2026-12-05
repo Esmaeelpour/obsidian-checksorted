@@ -1,4 +1,5 @@
 import type { SortContext } from "./context";
+import { dropOlderCopies } from "./duplicates";
 import { getHeaderRegex, getHeaderStr } from "./heading";
 import {
 	CHECKED_TASK,
@@ -121,8 +122,15 @@ export function moveCompletedLines(doc: DocLine[], ctx: SortContext): DocResult 
 	const cleanMain = collapseBlankRuns(
 		kept.map((line) => (/^[ \t]*[-*+] \[[xX ]\] [ \t]*$/.test(line.text) ? { text: "", src: line.src } : line))
 	);
-	const existing = trimBlankEdges(completed);
-	const done = ctx.settings.sortOrder === "prepend" ? [...moved, ...existing] : [...existing, ...moved];
+	let existing = trimBlankEdges(completed);
+	let arriving = moved;
+	if (ctx.settings.dedupeCompleted) {
+		// Each item is kept once: the copy arriving now replaces older ones.
+		const deduped = dropOlderCopies(moved, existing);
+		arriving = deduped.moved;
+		existing = trimBlankEdges(deduped.existing);
+	}
+	const done = ctx.settings.sortOrder === "prepend" ? [...arriving, ...existing] : [...existing, ...arriving];
 	return composeDoc(cleanMain, header, done, ctx);
 }
 

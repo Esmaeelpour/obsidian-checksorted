@@ -3,6 +3,8 @@
 const Module = require("node:module");
 const path = require("node:path");
 
+// Every notice the plugin shows, in order. Tests may empty it.
+const notices = [];
 const originalLoad = Module._load;
 class Base {}
 Module._load = (request, parent, isMain) =>
@@ -13,10 +15,13 @@ Module._load = (request, parent, isMain) =>
 				PluginSettingTab: Base,
 				MarkdownView: class {},
 				TFile: class {},
+				TFolder: class {},
+				FuzzySuggestModal: Base,
+				editorInfoField: {},
 				editorLivePreviewField: {},
 				moment: () => ({ format: () => "2026-09-28" }),
 				addIcon: () => {},
-				Notice: class {},
+				Notice: class { constructor(message) { notices.push(message); } },
 		  }
 		: originalLoad(request, parent, isMain);
 global.window = { requestAnimationFrame: () => {} };
@@ -124,4 +129,4 @@ function report(label) {
 	if (failures) process.exitCode = 1;
 }
 
-module.exports = { DEFAULT_SETTINGS, loadPlugin, fakeEditor, run, check, report };
+module.exports = { DEFAULT_SETTINGS, loadPlugin, fakeEditor, run, check, report, notices };

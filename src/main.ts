@@ -1,8 +1,22 @@
-import { addIcon, Editor, MarkdownView, Notice, Plugin } from "obsidian";
+import {
+	addIcon,
+	Editor,
+	editorInfoField,
+	MarkdownView,
+	normalizePath,
+	Notice,
+	Plugin,
+	TAbstractFile,
+	TFile,
+	TFolder,
+} from "obsidian";
+import type { EditorView } from "@codemirror/view";
 import { formatNow } from "./dates";
+import { completedFoldState, foldCompletedArea } from "./editor/collapse";
 import { dateStampExtension, renderDateStamps } from "./editor/dateStamp";
 import { deleteButtonExtension } from "./editor/deleteButton";
 import { registerHalfCheck } from "./editor/halfCheck";
+import { lastChangeWasHistory, wasUndoOrRedo } from "./editor/history";
 import { writeEditor } from "./editor/write";
 import { checkboxSnapshot, sortNoteContent } from "./engine/autoSort";
 import { clearAllLines, moveCompletedLines, restoreAllLines, returnUncheckedLines } from "./engine/completedArea";
@@ -11,10 +25,26 @@ import { getHeaderRegex } from "./engine/heading";
 import { clearInPlaceContent, restoreInPlaceContent, sortLinesInPlace } from "./engine/inPlace";
 import { legacyClearContent, legacyMoveContent, legacyRestoreContent, legacyReturnContent } from "./engine/legacy";
 import { DocResult, fromDocLines, mapCursor, toDocLines } from "./engine/lines";
+import { ListPassOptions, removeDuplicateLines, sortListLines } from "./engine/list";
 import { moveSuggestedTask } from "./engine/suggestion";
 import { RIBBON_ICON } from "./icon";
+import {
+	effectiveSettings,
+	ownedByOtherPlugin,
+	PROFILE_OFF,
+	PROFILE_PROPERTY,
+	folderIsOff,
+	noteSwitchFromProperties,
+	noteSwitchFromValue,
+	PROFILE_ON,
+	propertiesOwnedByOtherPlugin,
+	readNoteSwitch,
+	resolveProfile,
+	VAULT_ROOT,
+	SHOPPING_LIST,
+} from "./profile";
 import { registerReadingViewAutoMove } from "./readingView";
-import { CheckSortedSettings, DEFAULT_SETTINGS } from "./settings";
+import { CheckSortedSettings, DEFAULT_SETTINGS, EffectiveSettings } from "./settings";
 import { CheckSortedSettingTab } from "./settingsTab";
 import { CheckboxSuggest } from "./suggest";
 
@@ -33,9 +63,55 @@ export default class CheckSortedPlugin extends Plugin {
 	private lastCursorLine = -1;
 	private lastCheckboxSnapshot = "";
 
-	// What the sorting engine works with: the settings in effect and the date.
-	private get ctx(): SortContext {
-		return { settings: this.settings, formatNow };
+	private suggest: CheckboxSuggest;
+	private settingTab: CheckSortedSettingTab;
+
+	// What the sorting engine works with for a note: the settings in effect for
+	// it (the global ones, plus its profile if it has one) and the date.
+	// `path` is the note's path, for the folder rules; without it only the
+	// note's own properties count.
+	private ctxFor(content: string, path?: string): SortContext {
+		const profile = resolveProfile(readNoteSwitch(content), path, this.settings);
+		return { settings: effectiveSettings(this.settings, profile), formatNow };
+	}
+
+	private ctxOf(editor: Editor): SortContext {
+		return this.ctxFor(editor.getValue(), this.fileOf(editor)?.path);
+	}
+
+	// The file an editor is showing, if any.
+	private fileOf(editor: Editor): TFile | null {
+		const cm = (editor as Editor & { cm?: EditorView }).cm;
+		return cm?.state.field(editorInfoField, false)?.file ?? null;
+	}
+
+	// The same settings for a file that is not open in an editor, from the
+	// properties Obsidian has indexed for it.
+	settingsForFile(file: TFile): EffectiveSettings {
+		const properties: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const profile = resolveProfile(noteSwitchFromProperties(properties), file.path, this.settings);
+		return effectiveSettings(this.settings, profile);
+	}
+
+	// Whether CheckSorted is turned off for a note: by its own property, by a
+	// folder rule, or because it is another plugin's data. `head` is the start
+	// of the note's text, enough to hold its properties ("" if it has none).
+	isOffNote(head: string, path: string | undefined): boolean {
+		return resolveProfile(readNoteSwitch(head), path, this.settings) === PROFILE_OFF;
+	}
+
+	// The same for the note in an editor. Cheap for notes without properties,
+	// so it can run on every keystroke.
+	isOffFor(editor: Editor): boolean {
+		const head = editor.getLine(0).trim() === "---" ? editor.getValue() : "";
+		return this.isOffNote(head, this.fileOf(editor)?.path);
+	}
+
+	// The same for a command the user ran: says why nothing happened.
+	private refuseIfOff(ctx: SortContext, silent = false): boolean {
+		if (ctx.settings.profile !== PROFILE_OFF) return false;
+		if (!silent) new Notice("CheckSorted is turned off for this note.");
+		return true;
 	}
 
 	async onload() {
@@ -61,15 +137,95 @@ export default class CheckSortedPlugin extends Plugin {
 			editorCallback: (editor: Editor) => this.clearCompletedArea(editor),
 		});
 
-		this.addSettingTab(new CheckSortedSettingTab(this.app, this));
-		this.registerEditorSuggest(new CheckboxSuggest(this));
+		this.addCommand({
+			id: "toggle-shopping-list",
+			name: "Toggle shopping list for current note",
+			checkCallback: (checking) => {
+				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+				if (!view?.file) return false;
+				if (!checking) void this.toggleShoppingList(view);
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: "toggle-note",
+			name: "Turn on or off for current note",
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveViewOfType(MarkdownView)?.file;
+				if (!file) return false;
+				if (!checking) void this.toggleNote(file);
+				return true;
+			},
+		});
+
+		this.addCommand({
+			id: "create-shopping-list",
+			name: "Create shopping list",
+			callback: () => void this.createShoppingList(),
+		});
+
+		this.addCommand({
+			id: "remove-duplicate-items",
+			name: "Remove duplicate items",
+			editorCallback: (editor: Editor) => this.removeDuplicateItems(editor),
+		});
+
+		this.settingTab = new CheckSortedSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
+		this.suggest = new CheckboxSuggest(this);
+		this.registerEditorSuggest(this.suggest);
 		this.registerEditorExtension(deleteButtonExtension(this));
 		this.registerEditorExtension(dateStampExtension(this));
+		this.registerEditorExtension(lastChangeWasHistory);
 		this.registerMarkdownPostProcessor((el) => renderDateStamps(el));
 		this.updateStatusBar();
 		this.setupAutoMove();
 		registerReadingViewAutoMove(this);
 		registerHalfCheck(this);
+
+		// Right-click a note or a folder to turn CheckSorted on or off there.
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu, file) => {
+				if (file instanceof TFolder) {
+					const off = this.folderRuleIsOff(file);
+					menu.addItem((item) =>
+						item
+							.setTitle(off ? "Turn CheckSorted on in this folder" : "Turn CheckSorted off in this folder")
+							.setIcon("checksorted")
+							.onClick(() => void this.toggleFolder(file))
+					);
+				} else if (file instanceof TFile && file.extension === "md") {
+					// Nothing to offer for another plugin's note: it is always off.
+					const properties: Record<string, unknown> | undefined =
+						this.app.metadataCache.getFileCache(file)?.frontmatter;
+					if (propertiesOwnedByOtherPlugin(properties)) return;
+					const off = this.settingsForFile(file).profile === PROFILE_OFF;
+					menu.addItem((item) =>
+						item
+							.setTitle(off ? "Turn CheckSorted on for this note" : "Turn CheckSorted off for this note")
+							.setIcon("checksorted")
+							.onClick(() => void this.toggleNote(file))
+					);
+				}
+			})
+		);
+
+		// Keep the folder rules pointing at the right folders.
+		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => void this.folderMoved(file, oldPath)));
+		this.registerEvent(this.app.vault.on("delete", (file) => void this.folderMoved(file, file.path, true)));
+
+		// A shopping list opens with its completed area folded.
+		this.registerEvent(
+			this.app.workspace.on("file-open", () => {
+				this.collapseList(this.app.workspace.getActiveViewOfType(MarkdownView));
+			})
+		);
+		this.app.workspace.onLayoutReady(() => {
+			this.app.workspace.iterateAllLeaves((leaf) => {
+				if (leaf.view instanceof MarkdownView) this.collapseList(leaf.view);
+			});
+		});
 	}
 
 	// ---- Ribbon icon and status bar ----
@@ -144,15 +300,20 @@ export default class CheckSortedPlugin extends Plugin {
 		this.registerEvent(
 			this.app.workspace.on("editor-change", () => {
 				if (this.isProcessing) return;
-				// Nothing to track while auto-move is off; resetAutoMoveTracking()
-				// picks up the current state when it is switched back on.
-				if (!this.settings.autoMove) return;
-
 				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 				if (!view) return;
 				const editor = view.editor;
-				const currentLine = editor.getCursor().line;
+				// Nothing to track while auto-move is off; resetAutoMoveTracking()
+				// picks up the current state when it is switched back on. Only a
+				// note with a profile can still sort itself then, and a profile
+				// needs properties at the top: checking for those first keeps
+				// typing in ordinary notes free of any work.
+				if (!this.settings.autoMove && editor.getLine(0).trim() !== "---") return;
+
 				const content = editor.getValue();
+				const ctx = this.ctxFor(content, view.file?.path);
+				if (!ctx.settings.autoMove) return;
+				const currentLine = editor.getCursor().line;
 
 				const prevCursorLine = this.lastCursorLine;
 				const lineChanged = prevCursorLine !== -1 && currentLine !== prevCursorLine;
@@ -163,7 +324,7 @@ export default class CheckSortedPlugin extends Plugin {
 				this.lastCheckboxSnapshot = snapshot;
 
 				// Detect cursor leaving the completed section for the main section
-				const headerMatch = getHeaderRegex(this.ctx).exec(content);
+				const headerMatch = getHeaderRegex(ctx).exec(content);
 				const headerLine = headerMatch
 					? content.substring(0, headerMatch.index).split("\n").length - 1
 					: -1;
@@ -172,6 +333,20 @@ export default class CheckSortedPlugin extends Plugin {
 					headerLine >= 0 &&
 					prevCursorLine > headerLine &&
 					currentLine <= headerLine;
+
+				if (ctx.settings.profile === SHOPPING_LIST) {
+					// Leave an undo or redo as the user made it.
+					if (wasUndoOrRedo(editor)) return;
+					if (exitedCompleted || lineChanged || checkboxChanged) {
+						this.runListPass(editor, ctx, {
+							returnUnchecked: exitedCompleted || checkboxChanged,
+							cleanEmpty: exitedCompleted,
+							justLeft: lineChanged ? prevCursorLine : null,
+							settle: !this.isTextInFlux(editor),
+						});
+					}
+					return;
+				}
 
 				if (this.settings.sortMethod === "global") {
 					if (exitedCompleted || checkboxChanged) {
@@ -191,8 +366,8 @@ export default class CheckSortedPlugin extends Plugin {
 
 	// The same pass auto-move runs in the editor, applied to a whole note.
 	// Used for Reading view, where there is no editor to work through.
-	autoSortContent(content: string): string {
-		return sortNoteContent(content, this.ctx);
+	autoSortContent(content: string, path?: string): string {
+		return sortNoteContent(content, this.ctxFor(content, path));
 	}
 
 	// ---- Commands ----
@@ -201,14 +376,27 @@ export default class CheckSortedPlugin extends Plugin {
 
 	moveCompletedItems(editor: Editor, silent = false): void {
 		if (this.isProcessing) return;
+		const ctx = this.ctxOf(editor);
+		if (this.refuseIfOff(ctx, silent)) return;
 
-		if (this.settings.sortMethod === "in-place") {
+		if (ctx.settings.profile === SHOPPING_LIST) {
+			const changed = this.runListPass(editor, ctx, {
+				returnUnchecked: false,
+				cleanEmpty: false,
+				justLeft: null,
+				settle: true,
+			});
+			if (!changed && !silent) new Notice("No completed items to move.");
+			return;
+		}
+
+		if (ctx.settings.sortMethod === "in-place") {
 			this.sortItemsInPlace(editor, silent);
 			return;
 		}
 
-		if (!this.settings.keepSubtasks) {
-			const legacy = legacyMoveContent(editor.getValue(), editor.getCursor().line, this.ctx);
+		if (!ctx.settings.keepSubtasks) {
+			const legacy = legacyMoveContent(editor.getValue(), editor.getCursor().line, ctx);
 			if (!legacy) {
 				if (!silent) new Notice("No completed items to move.");
 				return;
@@ -217,7 +405,7 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		const result = moveCompletedLines(toDocLines(editor.getValue()), this.ctx);
+		const result = moveCompletedLines(toDocLines(editor.getValue()), ctx);
 		if (!result) {
 			if (!silent) new Notice("No completed items to move.");
 			return;
@@ -229,12 +417,14 @@ export default class CheckSortedPlugin extends Plugin {
 	// cleanEmpty=false: only return items with real content (called on checkbox toggle).
 	private returnUncheckedItems(editor: Editor, cleanEmpty = false): void {
 		if (this.isProcessing) return;
-		if (!this.settings.keepSubtasks) {
-			const legacy = legacyReturnContent(editor.getValue(), editor.getCursor().line, cleanEmpty, this.ctx);
+		const ctx = this.ctxOf(editor);
+		if (ctx.settings.profile === PROFILE_OFF) return;
+		if (!ctx.settings.keepSubtasks) {
+			const legacy = legacyReturnContent(editor.getValue(), editor.getCursor().line, cleanEmpty, ctx);
 			if (legacy) this.write(editor, legacy.content, legacy.cursorLine);
 			return;
 		}
-		const result = returnUncheckedLines(toDocLines(editor.getValue()), cleanEmpty, this.ctx);
+		const result = returnUncheckedLines(toDocLines(editor.getValue()), cleanEmpty, ctx);
 		if (result) this.applyDocLines(editor, result);
 	}
 
@@ -243,7 +433,7 @@ export default class CheckSortedPlugin extends Plugin {
 		const cursor = editor.getCursor();
 
 		// The cursor follows its line by tracking where each line ends up.
-		const sorted = sortLinesInPlace(content, this.ctx);
+		const sorted = sortLinesInPlace(content, this.ctxFor(content));
 		const finalContent = sorted.lines.join("\n");
 
 		if (finalContent === content) {
@@ -259,7 +449,9 @@ export default class CheckSortedPlugin extends Plugin {
 	}
 
 	restoreCompletedItems(editor: Editor): void {
-		if (this.settings.sortMethod === "in-place") {
+		const ctx = this.ctxOf(editor);
+		if (this.refuseIfOff(ctx)) return;
+		if (ctx.settings.sortMethod === "in-place") {
 			const { content, count } = restoreInPlaceContent(editor.getValue());
 			if (count === 0) {
 				new Notice("No completed or half-completed items to restore.");
@@ -270,8 +462,8 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		if (!this.settings.keepSubtasks) {
-			const { content, count } = legacyRestoreContent(editor.getValue(), this.ctx);
+		if (!ctx.settings.keepSubtasks) {
+			const { content, count } = legacyRestoreContent(editor.getValue(), ctx);
 			if (count === 0) {
 				new Notice("No completed items to restore.");
 				return;
@@ -281,7 +473,7 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		const { result, count } = restoreAllLines(toDocLines(editor.getValue()), this.ctx);
+		const { result, count } = restoreAllLines(toDocLines(editor.getValue()), ctx);
 		if (count === 0) {
 			new Notice("No completed items to restore.");
 			return;
@@ -291,7 +483,9 @@ export default class CheckSortedPlugin extends Plugin {
 	}
 
 	clearCompletedArea(editor: Editor): void {
-		if (this.settings.sortMethod === "in-place") {
+		const ctx = this.ctxOf(editor);
+		if (this.refuseIfOff(ctx)) return;
+		if (ctx.settings.sortMethod === "in-place") {
 			const { content, count } = clearInPlaceContent(editor.getValue());
 			if (count === 0) {
 				new Notice("No completed items to clear.");
@@ -302,8 +496,8 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		if (!this.settings.keepSubtasks) {
-			const { content, count } = legacyClearContent(editor.getValue(), this.ctx);
+		if (!ctx.settings.keepSubtasks) {
+			const { content, count } = legacyClearContent(editor.getValue(), ctx);
 			if (count === 0) {
 				new Notice("Completed area is already empty.");
 				return;
@@ -313,7 +507,7 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		const { result, count } = clearAllLines(toDocLines(editor.getValue()), this.ctx);
+		const { result, count } = clearAllLines(toDocLines(editor.getValue()), ctx);
 		if (count === 0) {
 			new Notice("Completed area is already empty.");
 			return;
@@ -330,7 +524,10 @@ export default class CheckSortedPlugin extends Plugin {
 		text: string
 	): void {
 		if (this.isProcessing) return;
-		const result = moveSuggestedTask(editor.getValue(), sourceLine, targetLine, text, this.ctx);
+		const content = editor.getValue();
+		const ctx = this.ctxFor(content, this.fileOf(editor)?.path);
+		if (ctx.settings.profile === PROFILE_OFF) return;
+		const result = moveSuggestedTask(content, sourceLine, targetLine, text, ctx);
 		if (result) this.write(editor, result.content, result.line);
 	}
 
@@ -342,9 +539,17 @@ export default class CheckSortedPlugin extends Plugin {
 	}
 
 	private write(editor: Editor, content: string, cursorLine?: number): void {
+		const ctx = this.ctxFor(content);
+		const collapse = ctx.settings.collapseCompleted;
+		const foldBefore = collapse ? completedFoldState(editor, ctx) : "open";
+
 		this.isProcessing = true;
 		this.setValuePreservingScroll(editor, content, cursorLine);
 		this.isProcessing = false;
+
+		// Obsidian unfolds a section when an edit lands in it. Fold it again,
+		// unless the user had opened it to look inside.
+		if (collapse && foldBefore !== "open") foldCompletedArea(editor, ctx);
 	}
 
 	private setValuePreservingScroll(editor: Editor, content: string, cursorLine?: number): void {
@@ -352,11 +557,180 @@ export default class CheckSortedPlugin extends Plugin {
 		this.lastCheckboxSnapshot = checkboxSnapshot(content);
 	}
 
+	// ---- Turning CheckSorted on or off for a note or a folder ----
+	// See profile.ts for how the note's property and the folder rules combine.
+
+	private async toggleNote(file: TFile): Promise<void> {
+		if (ownedByOtherPlugin(await this.app.vault.cachedRead(file))) {
+			new Notice("This note belongs to another plugin, so CheckSorted leaves it alone.");
+			return;
+		}
+
+		const wasOff = this.settingsForFile(file).profile === PROFILE_OFF;
+		const offByFolder = folderIsOff(file.path, this.settings);
+		await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
+			// Say no more than needed: only write a property where the note has
+			// to differ from its folder.
+			if (wasOff && offByFolder) properties[PROFILE_PROPERTY] = PROFILE_ON;
+			else if (wasOff || offByFolder) delete properties[PROFILE_PROPERTY];
+			else properties[PROFILE_PROPERTY] = PROFILE_OFF;
+		});
+		new Notice(wasOff ? "CheckSorted is on for this note." : "CheckSorted is off for this note.");
+		this.app.workspace.updateOptions();
+	}
+
+	// How a folder is named in the rules.
+	private ruleKey(folder: TFolder): string {
+		return folder.isRoot() ? VAULT_ROOT : folder.path;
+	}
+
+	// Whether notes directly inside a folder are off by the folder rules.
+	folderRuleIsOff(folder: TFolder): boolean {
+		return folderIsOff(folder.isRoot() ? "note" : `${folder.path}/note`, this.settings);
+	}
+
+	async toggleFolder(folder: TFolder): Promise<void> {
+		const key = this.ruleKey(folder);
+		const wasOff = this.folderRuleIsOff(folder);
+		this.settings.offFolders = this.settings.offFolders.filter((path) => path !== key);
+		this.settings.onFolders = this.settings.onFolders.filter((path) => path !== key);
+		if (!wasOff) {
+			this.settings.offFolders.push(key);
+		} else if (this.folderRuleIsOff(folder)) {
+			// Still off because a folder above it is off: make it an exception.
+			this.settings.onFolders.push(key);
+		}
+		await this.saveFolderRules();
+		const name = folder.isRoot() ? "the whole vault" : `"${folder.path}"`;
+		new Notice(wasOff ? `CheckSorted is on in ${name}.` : `CheckSorted is off in ${name}.`);
+	}
+
+	async saveFolderRules(): Promise<void> {
+		await this.saveSettings();
+		// Redraw what the plugin adds to open editors, and the lists on the
+		// settings page, which Obsidian otherwise keeps as they were.
+		this.app.workspace.updateOptions();
+		this.settingTab.update();
+	}
+
+	// A folder was renamed, moved or deleted: carry its rules along.
+	private async folderMoved(file: TAbstractFile, oldPath: string, deleted = false): Promise<void> {
+		if (!(file instanceof TFolder)) return;
+		let changed = false;
+		const carry = (paths: string[]): string[] => {
+			const next: string[] = [];
+			for (const path of paths) {
+				const inside = path === oldPath || path.startsWith(`${oldPath}/`);
+				if (!inside) next.push(path);
+				else if (!deleted) next.push(file.path + path.slice(oldPath.length));
+				changed = changed || inside;
+			}
+			return next;
+		};
+		this.settings.offFolders = carry(this.settings.offFolders);
+		this.settings.onFolders = carry(this.settings.onFolders);
+		if (changed) await this.saveFolderRules();
+	}
+
+	// ---- Shopping lists ----
+	// A note becomes a shopping list through a property (see profile.ts). The
+	// usual commands then follow the list rules in engine/list.ts.
+
+	// One pass over a list note: return, settle duplicates, move. Returns
+	// whether anything changed.
+	private runListPass(editor: Editor, ctx: SortContext, opts: Omit<ListPassOptions, "cursorLine">): boolean {
+		const result = sortListLines(toDocLines(editor.getValue()), ctx, {
+			...opts,
+			cursorLine: editor.getCursor().line,
+		});
+		if (!result) return false;
+		this.applyDocLines(editor, result);
+		for (const text of result.merged) new Notice(`Merged with existing item: ${text}`);
+		return true;
+	}
+
+	// True while what is on screen may not be what the user means yet: the
+	// autocomplete popup is open, or the keyboard is still composing a word.
+	private isTextInFlux(editor: Editor): boolean {
+		const cm = (editor as Editor & { cm?: EditorView }).cm;
+		return this.suggest.showing || cm?.composing === true;
+	}
+
+	private collapseList(view: MarkdownView | null): void {
+		if (!view) return;
+		const ctx = this.ctxFor(view.editor.getValue(), view.file?.path);
+		if (ctx.settings.collapseCompleted) foldCompletedArea(view.editor, ctx);
+	}
+
+	private async toggleShoppingList(view: MarkdownView): Promise<void> {
+		const file = view.file;
+		if (!file) return;
+		// A Kanban board or a drawing cannot become a shopping list.
+		if (ownedByOtherPlugin(view.editor.getValue())) {
+			new Notice("CheckSorted is turned off for this note.");
+			return;
+		}
+
+		let on = false;
+		await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
+			on = noteSwitchFromValue(properties[PROFILE_PROPERTY]) !== SHOPPING_LIST;
+			if (on) properties[PROFILE_PROPERTY] = SHOPPING_LIST;
+			else delete properties[PROFILE_PROPERTY];
+		});
+		new Notice(on ? "This note is now a shopping list." : "This note is no longer a shopping list.");
+		if (!on) return;
+
+		// Fold the completed area once the editor shows the new property.
+		const ref = this.app.metadataCache.on("changed", (changed) => {
+			if (changed !== file) return;
+			this.app.metadataCache.offref(ref);
+			this.collapseList(view);
+		});
+		this.registerEvent(ref);
+	}
+
+	private async createShoppingList(): Promise<void> {
+		const folder = this.app.fileManager.getNewFileParent(this.app.workspace.getActiveFile()?.path ?? "");
+		const prefix = folder.isRoot() ? "" : `${folder.path}/`;
+		let path = normalizePath(`${prefix}Shopping list.md`);
+		for (let n = 2; this.app.vault.getAbstractFileByPath(path); n++) {
+			path = normalizePath(`${prefix}Shopping list ${n}.md`);
+		}
+
+		const file = await this.app.vault.create(path, `---\n${PROFILE_PROPERTY}: ${SHOPPING_LIST}\n---\n- [ ] `);
+		const leaf = this.app.workspace.getLeaf(false);
+		await leaf.openFile(file, { state: { mode: "source" } });
+		if (leaf.view instanceof MarkdownView) {
+			const editor = leaf.view.editor;
+			const last = editor.lastLine();
+			editor.setCursor({ line: last, ch: editor.getLine(last).length });
+			editor.focus();
+		}
+	}
+
+	private removeDuplicateItems(editor: Editor): void {
+		const ctx = this.ctxOf(editor);
+		if (ctx.settings.profile !== SHOPPING_LIST) {
+			new Notice("This note is not a shopping list.");
+			return;
+		}
+		const { result, removed } = removeDuplicateLines(toDocLines(editor.getValue()), ctx);
+		if (removed === 0) {
+			new Notice("No duplicate items found.");
+			return;
+		}
+		this.applyDocLines(editor, result);
+		new Notice(`Removed ${removed} duplicate item${removed !== 1 ? "s" : ""}.`);
+	}
+
 	// ---- Settings ----
 
 	async loadSettings() {
 		const stored = (await this.loadData()) as Partial<CheckSortedSettings> | null;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored);
+		// Never share the default arrays between the defaults and live settings.
+		this.settings.offFolders = [...(this.settings.offFolders ?? [])];
+		this.settings.onFolders = [...(this.settings.onFolders ?? [])];
 	}
 
 	async saveSettings() {

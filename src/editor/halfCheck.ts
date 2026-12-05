@@ -1,5 +1,6 @@
-import { Editor, MarkdownView, Plugin } from "obsidian";
+import { Editor, MarkdownView } from "obsidian";
 import type { EditorView } from "@codemirror/view";
+import type CheckSortedPlugin from "../main";
 import { onEveryDocument } from "../windows";
 
 interface CheckboxHit {
@@ -10,7 +11,10 @@ interface CheckboxHit {
 
 // Ctrl/Cmd+click on a task checkbox in the editor toggles it between
 // unchecked and half-checked ("[/]").
-export function registerHalfCheck(plugin: Plugin): void {
+export function registerHalfCheck(plugin: CheckSortedPlugin): void {
+	// Leave the click to Obsidian in a note that has CheckSorted turned off.
+	const isOff = (editor: Editor): boolean => plugin.isOffFor(editor);
+
 	// The task checkbox in an editor line (live preview) that a click landed on,
 	// and the editor containing it. Checkboxes anywhere else (Reading view, the
 	// Properties panel, Bases, other plugins) are left alone.
@@ -26,7 +30,7 @@ export function registerHalfCheck(plugin: Plugin): void {
 			if (found || !(view instanceof MarkdownView) || !view.containerEl.contains(cmLine)) return;
 			// Obsidian exposes the underlying CodeMirror view on the editor.
 			const cm = (view.editor as Editor & { cm?: EditorView }).cm;
-			if (cm?.contentDOM.contains(cmLine)) found = { cmLine, editor: view.editor, cm };
+			if (cm?.contentDOM.contains(cmLine) && !isOff(view.editor)) found = { cmLine, editor: view.editor, cm };
 		});
 		return found;
 	};
