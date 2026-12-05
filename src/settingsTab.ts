@@ -1,6 +1,7 @@
 import { App, PluginSettingTab, SettingDefinitionItem } from "obsidian";
 import type CheckSortedPlugin from "./main";
-import { CheckSortedSettings, DEFAULT_SETTINGS, formatNow } from "./settings";
+import { formatNow } from "./dates";
+import { CheckSortedSettings, DEFAULT_SETTINGS } from "./settings";
 
 type SettingKey = keyof CheckSortedSettings;
 

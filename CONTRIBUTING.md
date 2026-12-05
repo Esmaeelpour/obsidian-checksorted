@@ -23,14 +23,25 @@ cd obsidian-checksorted
 npm install
 ```
 
-- `npm run dev` — rebuilds `main.js` in watch mode (with inline source maps)
-- `npm run build` — type-checks and builds a production `main.js`
-- `npm run lint` — checks the source with the same rules the Obsidian community directory scans releases with
-- `npm test` — runs the sorting tests against the built `main.js` (run `npm run build` first). They include a comparison against release 1.1.9 on thousands of random notes, which downloads that release's `main.js` once into `tests/.cache/`.
+- `npm run dev`: rebuilds `main.js` in watch mode (with inline source maps)
+- `npm run build`: type-checks and builds a production `main.js`
+- `npm run lint`: checks the source with the same rules the Obsidian community directory scans releases with
+- `npm test`: runs the sorting tests against the built `main.js` (run `npm run build` first). They include a comparison against release 1.1.9 on thousands of random notes, which downloads that release's `main.js` once into `tests/.cache/`.
 
 GitHub Actions runs lint, build and tests on every push and pull request, and again before publishing a release.
 
-Source lives in `src/` (`main.ts` for the plugin, `settingsTab.ts` for the settings UI) and styles in `styles.css`.
+Styles are in `styles.css`. Source lives in `src/`:
+
+- `main.ts`: the plugin itself. It registers everything with Obsidian and runs the commands on the editor.
+- `engine/`: the sorting rules as plain text in, text out, with no Obsidian code, so they can be tested directly.
+  - `completedArea.ts`: sorting with "Keep sub-tasks with their parent" on.
+  - `legacy.ts`: the 1.1.x rules, used while that setting is off. This file is frozen: the comparison test checks it against release 1.1.9.
+  - `inPlace.ts`: the "In-place list sorting" method.
+  - `lines.ts`, `heading.ts`, `diff.ts`, `autoSort.ts`, `suggestion.ts`, `context.ts`: shared helpers.
+- `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, and writing changes back to the editor).
+- `readingView.ts`: auto-move in Reading view.
+- `suggest.ts`: task autocomplete.
+- `settings.ts`, `settingsTab.ts`: the settings and their screen.
 
 ## Testing in Obsidian
 
