@@ -78,3 +78,12 @@ git push origin master --follow-tags
 ```
 
 `npm version` updates `manifest.json` and `versions.json` and creates a tag without a `v` prefix (configured in `.npmrc`), which Obsidian requires. Pushing the tag triggers the GitHub Actions workflow that builds the plugin and publishes the release with `main.js`, `manifest.json`, and `styles.css`.
+
+### Beta releases
+
+Obsidian has no beta channel of its own. It offers everyone the version in `manifest.json` on the default branch, so a beta is published from another branch and installed by testers with the [BRAT](https://github.com/TfTHacker/obsidian42-brat) plugin.
+
+1. On the feature branch, set the version in `manifest.json`, `package.json` and `package-lock.json` to something like `1.3.0-beta.1`. Leave `versions.json` alone, and never put a beta version on `master`.
+2. Commit, tag the commit with exactly that version, and push the branch and the tag.
+
+The workflow publishes any tag containing a hyphen as a GitHub pre-release. Testers add `Esmaeelpour/obsidian-checksorted` in BRAT and get the beta; everyone else stays on the latest regular release.
