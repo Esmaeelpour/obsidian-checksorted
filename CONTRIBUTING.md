@@ -40,7 +40,7 @@ Styles are in `styles.css`. Source lives in `src/`:
   - `list.ts`, `duplicates.ts`: the extra rules for shopping lists (each item kept once).
   - `stamp.ts`: completion dates on a task line: adding, finding and removing them without touching the rest of the line.
   - `lines.ts`, `heading.ts`, `diff.ts`, `autoSort.ts`, `suggestion.ts`, `context.ts`: shared helpers.
-- `profile.ts`: what CheckSorted does in each note. The note's `checksorted` property (`off`, `on` or `shopping-list`) and the rules in the settings (lists of folders and notes) resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
+- `profile.ts`: what CheckSorted does in each note. The rules in the settings (lists of folders and notes that are off, on, or shopping lists) and, if a note has one, its `checksorted` property (`off`, `on` or `shopping-list`) resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
 - `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, folding the completed area, and writing changes back to the editor).
 - `readingView.ts`: auto-move in Reading view.
 - `suggest.ts`: task autocomplete.

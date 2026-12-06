@@ -46,9 +46,6 @@ Turn on **Auto-move in Reading view** and ticking a box while reading a note sor
 Turn a note into a shopping list and it works like a list you keep coming back to, for groceries, packing or errands. Tick an item and it drops into a folded history at the bottom, newest first. Need it again? Start typing and autocomplete offers it from the history; pick it and it is back on the list. Every item is kept only once, so the history never fills up with ten copies of "Milk".
 
 ```markdown
----
-checksorted: shopping-list
----
 - [ ] Eggs
 - [ ] Bread
 
@@ -58,23 +55,23 @@ checksorted: shopping-list
 - [x] Coffee
 ```
 
-- **Start one** with the command **Create shopping list**, or turn the current note into one with **Toggle shopping list for current note**. Both just set the `checksorted: shopping-list` property; remove it and the note behaves like any other.
+- **Start one** with the command **Create shopping list**, or turn the current note into one with **Toggle shopping list for current note**. Both add the note to the shopping lists in **Settings → Shopping lists**, and nothing is written into the note. There you can also list a whole folder, so every note in it is a shopping list. Take a note off the list, or run the toggle again, and it behaves like any other note.
 - **The history stays folded** so you only see what is left to get. Click the arrow next to the heading to look inside.
 - **Notes travel with their item.** Anything indented under an item comes back with it.
 - **No duplicates.** Add an item that is already on the list and the line you just typed stays while the older one goes (you can turn this off). Nothing happens to a line while you are still typing it.
 - **Made for the store.** Ticking works in Reading view on a phone, and these notes always sort themselves, whatever your other settings are.
 
-The note stays plain Markdown: without CheckSorted it is simply a task list with a Completed heading.
+The note stays plain Markdown: without CheckSorted it is simply a task list with a Completed heading. If you prefer the choice to travel with the note, the property `checksorted: shopping-list` does the same and wins over the settings.
 
 #### On or off, per note and per folder
 
 CheckSorted works everywhere by default, and you decide where it should not.
 
-- **One note:** right-click it and choose **Turn CheckSorted off for this note**, or run the command **Turn on or off for current note**. This sets the property `checksorted: off`. In that note nothing is sorted, suggested or added to the editor.
+- **One note:** right-click it and choose **Turn CheckSorted off for this note**, or run the command **Turn on or off for current note**. In that note nothing is sorted, suggested or added to the editor. Your choice is kept in CheckSorted's settings, so nothing is written into the note.
 - **A folder:** right-click it and choose **Turn CheckSorted off in this folder**. Every note inside is then left alone, at any depth. A folder inside it can be turned back on the same way, and the closest folder decides.
-- **Without touching the note:** in **Settings → Notes and folders**, add folders or single notes to the list of places where CheckSorted is off. A note listed there is left alone without getting a property.
+- **See and edit your choices:** **Settings → Notes and folders** lists every folder and note that is turned off, and you can add or remove them there.
 - **Only a few places:** on the same page, turn off the whole vault and list the folders and notes where CheckSorted should work.
-- **The most specific rule wins:** a note's own `checksorted` property first, then a rule for that note, then the closest listed folder. So `checksorted: on` keeps a note working inside a folder that is off.
+- **The most specific rule wins:** a note's own `checksorted` property first, then a rule for that note, then the closest listed folder. The property is optional: add `checksorted: off` or `checksorted: on` to a note yourself if you want the choice to travel with the note.
 
 The lists follow your folders and notes when you rename or move them in Obsidian.
 
@@ -192,6 +189,7 @@ Unchecking an item in the completed area automatically returns it to the main li
 | Date format | `YYYY-MM-DD` | [Moment.js](https://momentjs.com/docs/#/displaying/format/) format for the stamp |
 | New items order | Append | Add new completed items at the bottom or top of the section |
 | Merge duplicate items | On | In shopping lists: when you add an item that is already on the list, keep the new line and remove the older one |
+| These folders and notes are shopping lists | None | The notes, and folders of notes, that follow the shopping list rules |
 | Remove completion dates in these folders and notes | Nowhere | Where CheckSorted takes off a completion date that another plugin added to a ticked item |
 
 Shopping lists follow their own rules for some of these: auto-move is always on (also in Reading view), new items go to the top of the history, sub-tasks and notes stay with their item, and no date stamp is added.

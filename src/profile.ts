@@ -12,8 +12,10 @@ import type { CheckSortedSettings, EffectiveSettings } from "./settings";
 //      checksorted: shopping-list   a reusable list (see engine/list.ts)
 //      ---
 //
-// 3. The rules in the settings, which list folders and single notes: a rule
-//    for the note itself decides, otherwise the closest listed folder.
+// 3. The rules in the settings, which list folders and single notes as off,
+//    on, or shopping lists: a rule for the note itself decides, otherwise the
+//    closest listed folder. The commands and menus write here, never into
+//    the note.
 // 4. Otherwise CheckSorted is on, with the global settings.
 //
 // The result is a profile: not a separate mode with its own code, but a named
@@ -93,21 +95,31 @@ function ruleCovers(rule: string, notePath: string): boolean {
 // stays on. (The settings are still called offFolders and onFolders, from when
 // they held folders only.)
 export function rulesTurnOff(notePath: string | undefined, settings: CheckSortedSettings): boolean {
-	if (!notePath) return false;
+	return closestRule(notePath, settings) === PROFILE_OFF;
+}
+
+// What the rules in the settings say about a note: off, on, a shopping list,
+// or nothing (null). There are three lists of folders and notes, and the
+// closest rule decides, so a shopping list can sit in a vault that is
+// otherwise off, and a single note can be an exception in a folder of
+// shopping lists.
+export function closestRule(notePath: string | undefined, settings: CheckSortedSettings): NoteSwitch {
+	if (!notePath) return null;
 	let closest = -1;
-	let off = false;
-	const consider = (rules: string[] | undefined, isOff: boolean) => {
+	let found: NoteSwitch = null;
+	const consider = (rules: string[] | undefined, says: NoteSwitch) => {
 		for (const rule of rules ?? []) {
 			const depth = rule === VAULT_ROOT ? 0 : rule.length;
 			if (ruleCovers(rule, notePath) && depth >= closest) {
 				closest = depth;
-				off = isOff;
+				found = says;
 			}
 		}
 	};
-	consider(settings.offFolders, true);
-	consider(settings.onFolders, false);
-	return off;
+	consider(settings.offFolders, PROFILE_OFF);
+	consider(settings.onFolders, PROFILE_ON);
+	consider(settings.shoppingLists, SHOPPING_LIST);
+	return found;
 }
 
 // Whether a note is in one of the listed folders, or is listed itself.
@@ -121,9 +133,9 @@ export function resolveProfile(
 	notePath: string | undefined,
 	settings: CheckSortedSettings
 ): Profile {
-	if (noteSwitch === PROFILE_ON) return null;
-	if (noteSwitch !== null) return noteSwitch;
-	return rulesTurnOff(notePath, settings) ? PROFILE_OFF : null;
+	// The note's own property first, then the lists in the settings.
+	const says = noteSwitch ?? closestRule(notePath, settings);
+	return says === PROFILE_ON ? null : says;
 }
 
 export function effectiveSettings(global: CheckSortedSettings, profile: Profile, notePath?: string): EffectiveSettings {

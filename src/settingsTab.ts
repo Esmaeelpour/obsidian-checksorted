@@ -198,7 +198,7 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 						items: [
 							{
 								name: "Turn CheckSorted off or on for a note",
-								desc: "Right-click a note, or run the command \"CheckSorted: Turn on or off for current note\". This sets the note's \"checksorted\" property to \"off\" or \"on\", which always wins over the lists below. To leave the note itself untouched, add it to a list below instead. Kanban boards and Excalidraw drawings are always left alone.",
+								desc: "Right-click a note, or run the command \"CheckSorted: Turn on or off for current note\". Your choice is kept in the lists below and nothing is written into the note. A \"checksorted\" property (\"off\" or \"on\") that you add to a note yourself still wins over these lists. Kanban boards and Excalidraw drawings are always left alone.",
 							},
 						],
 					},
@@ -239,6 +239,11 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 							},
 						],
 					},
+					this.ruleList(
+						"shoppingLists",
+						"These folders and notes are shopping lists",
+						"None yet. Run the command \"Toggle shopping list for current note\" in a note, or add a note here. Add a folder to make every note in it a shopping list. Nothing is written into the notes."
+					),
 				],
 			},
 		];
@@ -247,7 +252,7 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 	// One of the lists of rules from the settings, with add and remove. A rule
 	// names a folder or a single note.
 	private ruleList(
-		key: "offFolders" | "onFolders" | "removeDatesIn",
+		key: "offFolders" | "onFolders" | "removeDatesIn" | "shoppingLists",
 		heading: string,
 		emptyState: string
 	): SettingDefinitionItem<SettingKey> {
@@ -275,8 +280,10 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 							void this.plugin.saveRules();
 							return;
 						}
-						// A folder or a note is in one of the on and off lists at most.
-						void this.plugin.setRule(rule, key === "offFolders");
+						// A folder or a note is in one of the off, on and shopping
+						// lists at most.
+						if (key === "shoppingLists") void this.plugin.listAsShopping(rule);
+						else void this.plugin.setRule(rule, key === "offFolders");
 					}).open();
 				},
 			},

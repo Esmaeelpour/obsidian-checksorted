@@ -222,8 +222,12 @@ function withVault(offFolders, onFolders = [], properties = {}) {
 	return q;
 }
 const rules = (q) => [q.settings.offFolders, q.settings.onFolders];
-const pending = [];
-const checkAsync = (name, fn) => pending.push(fn().then(() => check(name, () => {}), (e) => check(name, () => { throw e; })));
+// These run one after another, after the plain checks, so that each sees only
+// its own notices.
+let pending = Promise.resolve();
+const checkAsync = (name, fn) => {
+	pending = pending.then(() => fn().then(() => check(name, () => {}), (e) => check(name, () => { throw e; })));
+};
 
 checkAsync("renaming or moving a note carries its rule along", async () => {
 	const q = withVault(["Lists/Groceries.md", "Journal"], ["Journal/Today.md"]);
@@ -276,25 +280,158 @@ checkAsync("turning a listed note on or off from its menu removes its rule and l
 	assert.deepEqual(notices.slice(-1), ["CheckSorted is off for this note."]);
 });
 
-checkAsync("where removing the rule is not enough, the note's property does the rest", async () => {
-	// Listed as off inside a folder that is off: needs "on" to come back.
+checkAsync("turning a note on or off never writes a property into it", async () => {
+	// Listed as off inside a folder that is off: it is listed as on instead.
 	const q = withVault(["Work", "Work/a.md"]);
 	await q.toggleNote({ path: "Work/a.md" });
-	assert.deepEqual(rules(q), [["Work"], []]);
-	assert.deepEqual(q.properties, { "Work/a.md": { checksorted: "on" } });
+	assert.deepEqual(rules(q), [["Work"], ["Work/a.md"]]);
+	assert.deepEqual(q.properties, {});
 
-	// Off by its property and also listed as on: both go.
+	// No rule at all: the note is listed as off.
+	const s = withVault([]);
+	await s.toggleNote({ path: "a.md" });
+	assert.deepEqual(rules(s), [["a.md"], []]);
+	assert.deepEqual(s.properties, {});
+	assert.equal(s.isOffNote("", "a.md"), true);
+	// And back on: the rule goes, and the lists are empty again.
+	await s.toggleNote({ path: "a.md" });
+	assert.deepEqual(rules(s), [[], []]);
+	assert.deepEqual(s.properties, {});
+});
+
+checkAsync("a property the note already has is taken out, because it would overrule the lists", async () => {
+	// Off by its property and also listed as on: both go, other properties stay.
 	const r = withVault([], ["a.md"], { "a.md": { checksorted: "off", tags: ["x"] } });
 	await r.toggleNote({ path: "a.md" });
 	assert.deepEqual(rules(r), [[], []]);
 	assert.deepEqual(r.properties, { "a.md": { tags: ["x"] } });
 	assert.deepEqual(notices.slice(-1), ["CheckSorted is on for this note."]);
 
-	// No rule at all: as before, only the property changes.
-	const s = withVault([]);
-	await s.toggleNote({ path: "a.md" });
-	assert.deepEqual(s.properties, { "a.md": { checksorted: "off" } });
-	assert.equal(s.saved, 0);
+	// The whole vault is off and the note says "on": turning it off removes
+	// the property, turning it on again lists the note.
+	const v = withVault(["/"], [], { "Life/Groceries.md": { checksorted: "on" } });
+	await v.toggleNote({ path: "Life/Groceries.md" });
+	assert.deepEqual(rules(v), [["/"], []]);
+	assert.deepEqual(v.properties, { "Life/Groceries.md": {} });
+	await v.toggleNote({ path: "Life/Groceries.md" });
+	assert.deepEqual(rules(v), [["/"], ["Life/Groceries.md"]]);
+	assert.deepEqual(v.properties, { "Life/Groceries.md": {} });
+
+	// A shopping list that is turned off becomes an ordinary note that is off.
+	const l = withVault([], [], { "List.md": { checksorted: "shopping-list" } });
+	await l.toggleNote({ path: "List.md" });
+	assert.deepEqual(rules(l), [["List.md"], []]);
+	assert.deepEqual(l.properties, { "List.md": {} });
+});
+
+// ---- Shopping lists listed in the settings ----
+
+const withLists = (shoppingLists, offFolders = [], onFolders = []) =>
+	loadPlugin("main.js", { ...DEFAULT_SETTINGS, shoppingLists, offFolders, onFolders });
+const profileAt = (q, path, text = "- [ ] a") => q.ctxFor(text, path).settings.profile;
+
+check("a note listed in the settings is a shopping list, with nothing written in it", () => {
+	const q = withLists(["Life/Groceries.md"]);
+	assert.equal(profileAt(q, "Life/Groceries.md"), "shopping-list");
+	assert.equal(profileAt(q, "Life/Other.md"), null);
+	assert.equal(profileAt(q, undefined), null);
+	// It follows the shopping list rules: each item is kept once.
+	const note = L("- [ ] Bread", "- [x] Milk", "", "## Completed", "- [x] Milk", "- [x] Tea");
+	assert.equal(q.autoSortContent(note, "Life/Groceries.md"), L("- [ ] Bread", "", "## Completed", "- [x] Milk", "- [x] Tea"));
+});
+
+check("a listed folder makes every note in it a shopping list, with single notes as exceptions", () => {
+	const q = withLists(["Lists"], ["Lists/Archive.md"], ["Lists/Plain.md"]);
+	assert.equal(profileAt(q, "Lists/Groceries.md"), "shopping-list");
+	assert.equal(profileAt(q, "Lists/Trips/Packing.md"), "shopping-list");
+	assert.equal(profileAt(q, "Lists/Archive.md"), "off");
+	assert.equal(profileAt(q, "Lists/Plain.md"), null);
+	assert.equal(profileAt(q, "Listsome/a.md"), null);
+});
+
+check("a shopping list works in a vault that is otherwise off", () => {
+	const q = withLists(["Life/Groceries.md"], ["/"]);
+	assert.equal(profileAt(q, "Life/Groceries.md"), "shopping-list");
+	assert.equal(profileAt(q, "Life/Other.md"), "off");
+});
+
+check("a note's own property still wins over the list", () => {
+	const q = withLists(["a.md"]);
+	assert.equal(profileAt(q, "a.md", L("---", "checksorted: off", "---", "- [ ] a")), "off");
+	assert.equal(profileAt(q, "a.md", L("---", "checksorted: on", "---", "- [ ] a")), null);
+	assert.equal(profileAt(withLists([]), "a.md", L("---", "checksorted: shopping-list", "---", "- [ ] a")), "shopping-list");
+});
+
+// A plugin with just enough of Obsidian around it to run the shopping list toggle.
+function withListVault(settings, properties = {}) {
+	const q = withVault(settings.offFolders ?? [], settings.onFolders ?? [], properties);
+	q.settings.shoppingLists = [...(settings.shoppingLists ?? [])];
+	q.app.metadataCache.on = () => ({});
+	q.app.metadataCache.offref = () => {};
+	q.registerEvent = () => {};
+	return q;
+}
+// The note as its editor shows it: with its properties written out on top.
+const viewOf = (q, path, body = "- [ ] a") => {
+	const own = q.properties[path] ?? {};
+	const head = Object.keys(own).length ? ["---", ...Object.entries(own).map(([k, v]) => `${k}: ${v}`), "---"] : [];
+	return { file: { path }, editor: fakeEditor(L(...head, body), 0) };
+};
+const allRules = (q) => ({ off: q.settings.offFolders, on: q.settings.onFolders, lists: q.settings.shoppingLists });
+
+checkAsync("\"Toggle shopping list\" lists the note in the settings and writes nothing into it", async () => {
+	const q = withListVault({});
+	await q.toggleShoppingList(viewOf(q, "Life/Groceries.md"));
+	assert.deepEqual(allRules(q), { off: [], on: [], lists: ["Life/Groceries.md"] });
+	assert.deepEqual(q.properties, {});
+	assert.deepEqual(notices.slice(-1), ["This note is now a shopping list."]);
+	await q.toggleShoppingList(viewOf(q, "Life/Groceries.md"));
+	assert.deepEqual(allRules(q), { off: [], on: [], lists: [] });
+	assert.deepEqual(q.properties, {});
+	assert.deepEqual(notices.slice(-1), ["This note is no longer a shopping list."]);
+});
+
+checkAsync("the toggle takes a property out of the note, so the list decides", async () => {
+	// A shopping list made with 1.3.0 carries the property: toggling removes it.
+	const old = withListVault({}, { "a.md": { "checksorted": "shopping-list", tags: "x" } });
+	await old.toggleShoppingList(viewOf(old, "a.md"));
+	assert.deepEqual(old.properties, { "a.md": { tags: "x" } });
+	assert.deepEqual(allRules(old), { off: [], on: [], lists: [] });
+	// A note that says "off" becomes a shopping list: the property goes.
+	const off = withListVault({}, { "a.md": { "checksorted": "off" } });
+	await off.toggleShoppingList(viewOf(off, "a.md"));
+	assert.deepEqual(off.properties, { "a.md": {} });
+	assert.deepEqual(allRules(off), { off: [], on: [], lists: ["a.md"] });
+});
+
+checkAsync("the toggle moves the note between the lists, never into two", async () => {
+	// Whole vault off, the note listed as on: it becomes a shopping list.
+	const q = withListVault({ offFolders: ["/"], onFolders: ["Life/Groceries.md"] });
+	await q.toggleShoppingList(viewOf(q, "Life/Groceries.md"));
+	assert.deepEqual(allRules(q), { off: ["/"], on: [], lists: ["Life/Groceries.md"] });
+	// In a folder of shopping lists, one note is made ordinary again.
+	const f = withListVault({ shoppingLists: ["Lists"] });
+	await f.toggleShoppingList(viewOf(f, "Lists/Notes.md"));
+	assert.deepEqual(allRules(f), { off: [], on: ["Lists/Notes.md"], lists: ["Lists"] });
+	assert.equal(profileAt(f, "Lists/Notes.md"), null);
+	await f.toggleShoppingList(viewOf(f, "Lists/Notes.md"));
+	assert.deepEqual(allRules(f), { off: [], on: [], lists: ["Lists", "Lists/Notes.md"] });
+});
+
+checkAsync("turning a listed shopping list off takes it out of the shopping lists", async () => {
+	const q = withListVault({ shoppingLists: ["a.md"] });
+	await q.toggleNote({ path: "a.md" });
+	assert.deepEqual(allRules(q), { off: ["a.md"], on: [], lists: [] });
+	assert.deepEqual(q.properties, {});
+});
+
+checkAsync("renaming or deleting a note carries its shopping list rule along", async () => {
+	const q = withListVault({ shoppingLists: ["Life/Groceries.md", "Lists"] });
+	await q.ruleTargetMoved({ path: "Life/Food.md" }, "Life/Groceries.md");
+	await q.ruleTargetMoved({ path: "Shopping" }, "Lists");
+	assert.deepEqual(q.settings.shoppingLists, ["Life/Food.md", "Shopping"]);
+	await q.ruleTargetMoved({ path: "Life/Food.md" }, "Life/Food.md", true);
+	assert.deepEqual(q.settings.shoppingLists, ["Shopping"]);
 });
 
 check("commands in a folder that is off change nothing and say why", () => {
@@ -315,4 +452,4 @@ check("\"Remove duplicate items\" still only applies to shopping lists", () => {
 	assert.deepEqual(r.notices, ["This note is not a shopping list."]);
 });
 
-Promise.all(pending).then(() => report("off"));
+void pending.then(() => report("off"));

@@ -25,6 +25,8 @@ export interface CheckSortedSettings {
 	// Folders and notes ("/" for the whole vault) where a completion date that
 	// another plugin adds to a ticked item is removed when the item is moved.
 	removeDatesIn: string[];
+	// Folders and notes that are shopping lists.
+	shoppingLists: string[];
 }
 
 // The settings in effect for one note: the global settings, with the note's
@@ -61,4 +63,5 @@ export const DEFAULT_SETTINGS: CheckSortedSettings = {
 	offFolders: [],
 	onFolders: [],
 	removeDatesIn: [],
+	shoppingLists: [],
 };

@@ -33,10 +33,9 @@ import {
 	ownedByOtherPlugin,
 	PROFILE_OFF,
 	PROFILE_PROPERTY,
+	closestRule,
 	rulesTurnOff,
 	noteSwitchFromProperties,
-	noteSwitchFromValue,
-	PROFILE_ON,
 	propertiesOwnedByOtherPlugin,
 	readNoteSwitch,
 	resolveProfile,
@@ -311,10 +310,11 @@ export default class CheckSortedPlugin extends Plugin {
 				}
 				// Nothing to track while auto-move is off; resetAutoMoveTracking()
 				// picks up the current state when it is switched back on. Only a
-				// note with a profile can still sort itself then, and a profile
-				// needs properties at the top: checking for those first keeps
-				// typing in ordinary notes free of any work.
-				if (!this.settings.autoMove && editor.getLine(0).trim() !== "---") return;
+				// note with a profile can still sort itself then: one with properties
+				// at the top, or any note once shopping lists are listed in the
+				// settings. Checking that first keeps typing free of any work.
+				const mayHaveProfile = editor.getLine(0).trim() === "---" || this.settings.shoppingLists.length > 0;
+				if (!this.settings.autoMove && !mayHaveProfile) return;
 
 				const content = editor.getValue();
 				const ctx = this.ctxFor(content, view.file?.path);
@@ -439,7 +439,7 @@ export default class CheckSortedPlugin extends Plugin {
 		const cursor = editor.getCursor();
 
 		// The cursor follows its line by tracking where each line ends up.
-		const sorted = sortLinesInPlace(content, this.ctxFor(content));
+		const sorted = sortLinesInPlace(content, this.ctxOf(editor));
 		const finalContent = sorted.lines.join("\n");
 
 		if (finalContent === content) {
@@ -545,7 +545,7 @@ export default class CheckSortedPlugin extends Plugin {
 	}
 
 	private write(editor: Editor, content: string, cursorLine?: number): void {
-		const ctx = this.ctxFor(content);
+		const ctx = this.ctxFor(content, this.fileOf(editor)?.path);
 		const collapse = ctx.settings.collapseCompleted;
 		const foldBefore = collapse ? completedFoldState(editor, ctx) : "open";
 
@@ -572,32 +572,34 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		const isOff = () => this.settingsForFile(file).profile === PROFILE_OFF;
-		const wasOff = isOff();
-		// A rule in the settings for this very note goes first. Often that is
-		// all it takes.
-		if (this.dropRule(file.path)) await this.saveRules();
-		if (isOff() === wasOff) {
-			const offByRules = rulesTurnOff(file.path, this.settings);
-			await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
-				// Say no more than needed: only write a property where the note
-				// has to differ from its folder.
-				if (wasOff && offByRules) properties[PROFILE_PROPERTY] = PROFILE_ON;
-				else if (wasOff || offByRules) delete properties[PROFILE_PROPERTY];
-				else properties[PROFILE_PROPERTY] = PROFILE_OFF;
+		const wasOff = this.settingsForFile(file).profile === PROFILE_OFF;
+		// The answer is kept in the settings, so nothing is written into the
+		// note. A "checksorted" property the note already has would overrule
+		// the settings, so that one is taken out.
+		const properties: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		if (properties?.[PROFILE_PROPERTY] !== undefined) {
+			await this.app.fileManager.processFrontMatter(file, (own: Record<string, unknown>) => {
+				delete own[PROFILE_PROPERTY];
 			});
 		}
+		// Say no more than needed: list the note only where it has to differ
+		// from its folder.
+		this.dropRule(file.path);
+		if (rulesTurnOff(file.path, this.settings) === wasOff) {
+			(wasOff ? this.settings.onFolders : this.settings.offFolders).push(file.path);
+		}
+		await this.saveRules();
 		new Notice(wasOff ? "CheckSorted is on for this note." : "CheckSorted is off for this note.");
 		this.app.workspace.updateOptions();
 	}
 
-	// Takes a folder or a note out of both lists of rules. Returns whether it
-	// was in one.
-	private dropRule(key: string): boolean {
-		const { offFolders, onFolders } = this.settings;
-		this.settings.offFolders = offFolders.filter((path) => path !== key);
-		this.settings.onFolders = onFolders.filter((path) => path !== key);
-		return this.settings.offFolders.length !== offFolders.length || this.settings.onFolders.length !== onFolders.length;
+	// Takes a folder or a note out of the lists that say off, on or shopping
+	// list: it is in one of those at most.
+	private dropRule(key: string): void {
+		const without = (paths: string[] | undefined) => (paths ?? []).filter((path) => path !== key);
+		this.settings.offFolders = without(this.settings.offFolders);
+		this.settings.onFolders = without(this.settings.onFolders);
+		this.settings.shoppingLists = without(this.settings.shoppingLists);
 	}
 
 	// Lists a folder or a note as off or on in the settings, replacing any rule
@@ -605,6 +607,13 @@ export default class CheckSortedPlugin extends Plugin {
 	async setRule(key: string, off: boolean): Promise<void> {
 		this.dropRule(key);
 		(off ? this.settings.offFolders : this.settings.onFolders).push(key);
+		await this.saveRules();
+	}
+
+	// The same, for a folder or a note that is a shopping list.
+	async listAsShopping(key: string): Promise<void> {
+		this.dropRule(key);
+		this.settings.shoppingLists.push(key);
 		await this.saveRules();
 	}
 
@@ -645,7 +654,9 @@ export default class CheckSortedPlugin extends Plugin {
 	// and those of everything inside a folder.
 	private async ruleTargetMoved(file: TAbstractFile, oldPath: string, deleted = false): Promise<void> {
 		const removeDatesIn = this.settings.removeDatesIn ?? [];
-		if (!this.settings.offFolders.length && !this.settings.onFolders.length && !removeDatesIn.length) return;
+		const shoppingLists = this.settings.shoppingLists ?? [];
+		const rules = this.settings.offFolders.length + this.settings.onFolders.length + removeDatesIn.length + shoppingLists.length;
+		if (rules === 0) return;
 		let changed = false;
 		const carry = (paths: string[]): string[] => {
 			const next: string[] = [];
@@ -660,12 +671,14 @@ export default class CheckSortedPlugin extends Plugin {
 		this.settings.offFolders = carry(this.settings.offFolders);
 		this.settings.onFolders = carry(this.settings.onFolders);
 		this.settings.removeDatesIn = carry(removeDatesIn);
+		this.settings.shoppingLists = carry(shoppingLists);
 		if (changed) await this.saveRules();
 	}
 
 	// ---- Shopping lists ----
-	// A note becomes a shopping list through a property (see profile.ts). The
-	// usual commands then follow the list rules in engine/list.ts.
+	// A note is a shopping list when the settings list it or its folder as one,
+	// or when it says so in a property (see profile.ts). The usual commands
+	// then follow the list rules in engine/list.ts.
 
 	// One pass over a list note: return, settle duplicates, move. Returns
 	// whether anything changed.
@@ -702,16 +715,35 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		let on = false;
-		await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
-			on = noteSwitchFromValue(properties[PROFILE_PROPERTY]) !== SHOPPING_LIST;
-			if (on) properties[PROFILE_PROPERTY] = SHOPPING_LIST;
-			else delete properties[PROFILE_PROPERTY];
-		});
+		const on = this.ctxFor(view.editor.getValue(), file.path).settings.profile !== SHOPPING_LIST;
+		// Which notes are shopping lists is kept in the settings, so nothing is
+		// written into the note. A "checksorted" property the note already has
+		// would overrule the settings, so that one is taken out.
+		const properties: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
+		const hadProperty = properties?.[PROFILE_PROPERTY] !== undefined;
+		if (hadProperty) {
+			await this.app.fileManager.processFrontMatter(file, (own: Record<string, unknown>) => {
+				delete own[PROFILE_PROPERTY];
+			});
+		}
+		this.dropRule(file.path);
+		if (on) {
+			this.settings.shoppingLists.push(file.path);
+		} else if (closestRule(file.path, this.settings) === SHOPPING_LIST) {
+			// Its folder makes every note in it a shopping list: list this one
+			// as an ordinary note.
+			this.settings.onFolders.push(file.path);
+		}
+		await this.saveRules();
 		new Notice(on ? "This note is now a shopping list." : "This note is no longer a shopping list.");
 		if (!on) return;
 
-		// Fold the completed area once the editor shows the new property.
+		// Fold the completed area. If a property was removed, wait until the
+		// editor shows the note without it.
+		if (!hadProperty) {
+			this.collapseList(view);
+			return;
+		}
 		const ref = this.app.metadataCache.on("changed", (changed) => {
 			if (changed !== file) return;
 			this.app.metadataCache.offref(ref);
@@ -728,7 +760,9 @@ export default class CheckSortedPlugin extends Plugin {
 			path = normalizePath(`${prefix}Shopping list ${n}.md`);
 		}
 
-		const file = await this.app.vault.create(path, `---\n${PROFILE_PROPERTY}: ${SHOPPING_LIST}\n---\n- [ ] `);
+		// Listed before it exists, so it opens as a shopping list right away.
+		await this.listAsShopping(path);
+		const file = await this.app.vault.create(path, "- [ ] ");
 		const leaf = this.app.workspace.getLeaf(false);
 		await leaf.openFile(file, { state: { mode: "source" } });
 		if (leaf.view instanceof MarkdownView) {
@@ -763,6 +797,7 @@ export default class CheckSortedPlugin extends Plugin {
 		this.settings.offFolders = [...(this.settings.offFolders ?? [])];
 		this.settings.onFolders = [...(this.settings.onFolders ?? [])];
 		this.settings.removeDatesIn = [...(this.settings.removeDatesIn ?? [])];
+		this.settings.shoppingLists = [...(this.settings.shoppingLists ?? [])];
 	}
 
 	async saveSettings() {
