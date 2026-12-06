@@ -21,16 +21,17 @@ export const lastChangeOrigin = StateField.define<ChangeOrigin>({
 	},
 });
 
-function originOf(editor: Editor): ChangeOrigin {
-	// Obsidian exposes the underlying CodeMirror view on the editor.
-	const cm = (editor as Editor & { cm?: EditorView }).cm;
+function originOf(editor: Editor | undefined): ChangeOrigin {
+	// Obsidian exposes the underlying CodeMirror view on the editor. Another
+	// plugin may fire the change event without one; that counts as an edit.
+	const cm = editor ? (editor as Editor & { cm?: EditorView }).cm : undefined;
 	return cm?.state.field(lastChangeOrigin, false) ?? "edit";
 }
 
-export function wasUndoOrRedo(editor: Editor): boolean {
+export function wasUndoOrRedo(editor: Editor | undefined): boolean {
 	return originOf(editor) === "history";
 }
 
-export function cameFromOutside(editor: Editor): boolean {
+export function cameFromOutside(editor: Editor | undefined): boolean {
 	return originOf(editor) === "outside";
 }
