@@ -8,6 +8,7 @@ import {
 	ViewUpdate,
 	WidgetType,
 } from "@codemirror/view";
+import { stampRange } from "../engine/stamp";
 import type CheckSortedPlugin from "../main";
 
 // Widget that renders the date stamp as a replaced element so that no
@@ -67,13 +68,15 @@ export function dateStampExtension(plugin: CheckSortedPlugin) {
 					while (pos <= to) {
 						const line = view.state.doc.lineAt(pos);
 						if (checkedLine.test(line.text) && !editingLines.has(line.number)) {
-							// Only match the plugin-generated stamp: " ✅ <date>" at end of line
+							// Only the stamp itself: a block id or a tag after it
+							// stays as it is.
 							const stampIdx = line.text.search(/ ✅ \S/);
 							if (stampIdx !== -1) {
-								const stampText = line.text.slice(stampIdx);
+								const stampEnd = stampRange(line.text, stampIdx)?.to ?? line.text.length;
+								const stampText = line.text.slice(stampIdx, stampEnd);
 								builder.add(
 									line.from + stampIdx,
-									line.to,
+									line.from + stampEnd,
 									Decoration.replace({
 										widget: new DateStampWidget(stampText),
 									})

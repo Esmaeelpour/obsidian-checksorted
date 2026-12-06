@@ -16,7 +16,7 @@ import { completedFoldState, foldCompletedArea } from "./editor/collapse";
 import { dateStampExtension, renderDateStamps } from "./editor/dateStamp";
 import { deleteButtonExtension } from "./editor/deleteButton";
 import { registerHalfCheck } from "./editor/halfCheck";
-import { lastChangeWasHistory, wasUndoOrRedo } from "./editor/history";
+import { cameFromOutside, lastChangeOrigin, wasUndoOrRedo } from "./editor/history";
 import { writeEditor } from "./editor/write";
 import { checkboxSnapshot, sortNoteContent } from "./engine/autoSort";
 import { clearAllLines, moveCompletedLines, restoreAllLines, returnUncheckedLines } from "./engine/completedArea";
@@ -72,7 +72,7 @@ export default class CheckSortedPlugin extends Plugin {
 	// note's own properties count.
 	private ctxFor(content: string, path?: string): SortContext {
 		const profile = resolveProfile(readNoteSwitch(content), path, this.settings);
-		return { settings: effectiveSettings(this.settings, profile), formatNow };
+		return { settings: effectiveSettings(this.settings, profile, path), formatNow };
 	}
 
 	private ctxOf(editor: Editor): SortContext {
@@ -90,7 +90,7 @@ export default class CheckSortedPlugin extends Plugin {
 	settingsForFile(file: TFile): EffectiveSettings {
 		const properties: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
 		const profile = resolveProfile(noteSwitchFromProperties(properties), file.path, this.settings);
-		return effectiveSettings(this.settings, profile);
+		return effectiveSettings(this.settings, profile, file.path);
 	}
 
 	// Whether CheckSorted is turned off for a note: by its own property, by a
@@ -177,7 +177,7 @@ export default class CheckSortedPlugin extends Plugin {
 		this.registerEditorSuggest(this.suggest);
 		this.registerEditorExtension(deleteButtonExtension(this));
 		this.registerEditorExtension(dateStampExtension(this));
-		this.registerEditorExtension(lastChangeWasHistory);
+		this.registerEditorExtension(lastChangeOrigin);
 		this.registerMarkdownPostProcessor((el) => renderDateStamps(el));
 		this.updateStatusBar();
 		this.setupAutoMove();
@@ -298,11 +298,17 @@ export default class CheckSortedPlugin extends Plugin {
 		);
 
 		this.registerEvent(
-			this.app.workspace.on("editor-change", () => {
+			this.app.workspace.on("editor-change", (changed) => {
 				if (this.isProcessing) return;
 				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 				if (!view) return;
 				const editor = view.editor;
+				// The file changed on disk and Obsidian reloaded it: leave the
+				// note as it arrived, and start tracking from there.
+				if (cameFromOutside(changed)) {
+					if (changed === editor) this.resetAutoMoveTracking();
+					return;
+				}
 				// Nothing to track while auto-move is off; resetAutoMoveTracking()
 				// picks up the current state when it is switched back on. Only a
 				// note with a profile can still sort itself then, and a profile
@@ -638,7 +644,8 @@ export default class CheckSortedPlugin extends Plugin {
 	// A folder or a note was renamed, moved or deleted: carry its rules along,
 	// and those of everything inside a folder.
 	private async ruleTargetMoved(file: TAbstractFile, oldPath: string, deleted = false): Promise<void> {
-		if (!this.settings.offFolders.length && !this.settings.onFolders.length) return;
+		const removeDatesIn = this.settings.removeDatesIn ?? [];
+		if (!this.settings.offFolders.length && !this.settings.onFolders.length && !removeDatesIn.length) return;
 		let changed = false;
 		const carry = (paths: string[]): string[] => {
 			const next: string[] = [];
@@ -652,6 +659,7 @@ export default class CheckSortedPlugin extends Plugin {
 		};
 		this.settings.offFolders = carry(this.settings.offFolders);
 		this.settings.onFolders = carry(this.settings.onFolders);
+		this.settings.removeDatesIn = carry(removeDatesIn);
 		if (changed) await this.saveRules();
 	}
 
@@ -754,6 +762,7 @@ export default class CheckSortedPlugin extends Plugin {
 		// Never share the default arrays between the defaults and live settings.
 		this.settings.offFolders = [...(this.settings.offFolders ?? [])];
 		this.settings.onFolders = [...(this.settings.onFolders ?? [])];
+		this.settings.removeDatesIn = [...(this.settings.removeDatesIn ?? [])];
 	}
 
 	async saveSettings() {

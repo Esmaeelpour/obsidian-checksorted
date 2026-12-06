@@ -1,6 +1,7 @@
 import type { SortContext } from "./context";
 import { dropOlderCopies } from "./duplicates";
 import { getHeaderRegex, getHeaderStr } from "./heading";
+import { addStamp, hasCompletionDate, removeCompletionDates } from "./stamp";
 import {
 	CHECKED_TASK,
 	DocLine,
@@ -107,11 +108,15 @@ export function moveCompletedLines(doc: DocLine[], ctx: SortContext): DocResult 
 		const end = blockEnd(main, i);
 		const block = dedent(main.slice(i, end), indentWidth(main[i].text)).map((line, j) => {
 			if (j === 0) {
-				const stamp = ctx.settings.dateStamp && !/ ✅ \S/.test(line.text);
-				return stamp ? { text: `${line.text} ✅ ${ctx.formatNow(ctx.settings.dateFormat)}`, src: line.src } : line;
+				if (ctx.settings.removeOtherDates) return { text: removeCompletionDates(line.text), src: line.src };
+				const stamp = ctx.settings.dateStamp && !hasCompletionDate(line.text);
+				return stamp ? { text: addStamp(line.text, ctx.formatNow(ctx.settings.dateFormat)), src: line.src } : line;
 			}
 			const state = taskState(line.text);
-			return state === " " || state === "/" ? { text: withTaskState(line.text, "x"), src: line.src } : line;
+			if (state === " " || state === "/") return { text: withTaskState(line.text, "x"), src: line.src };
+			// A checked sub-task may carry a date from another plugin too.
+			if (ctx.settings.removeOtherDates && state !== null) return { text: removeCompletionDates(line.text), src: line.src };
+			return line;
 		});
 		moved.push(...block);
 		i = end;

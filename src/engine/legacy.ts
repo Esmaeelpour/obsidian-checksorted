@@ -1,10 +1,18 @@
 import type { SortContext } from "./context";
 import { getHeaderRegex, getHeaderStr } from "./heading";
+import { addStamp, hasCompletionDate, removeCompletionDates, removeStamp } from "./stamp";
 
 // 1.1.x behaviour, used while "Keep sub-tasks with their parent" is off: each
 // checked line moves on its own. Kept as it was in 1.1.9 (apart from working on
 // text instead of the editor) so existing users see no change. The comparison
 // test in tests/legacy.test.cjs guards this file: do not "improve" it.
+//
+// Two things differ from 1.1.9 on purpose, because 1.1.9 lost text there:
+// - Lines under the completed heading that are not checked tasks (notes,
+//   cancelled tasks, other headings) are kept. 1.1.9 deleted them on the next
+//   move and on "Restore all".
+// - A date stamp is added and removed without touching what else is on the
+//   line (see stamp.ts).
 
 export function legacyReturnContent(
 	content: string,
@@ -40,7 +48,7 @@ export function legacyReturnContent(
 	const hasContent = /^[ \t]*[-*+] \[[ /]\] \S/;
 	const returnedItems = uncheckedMatches
 		.filter((m) => hasContent.test(m[1]))
-		.map((m) => m[1].replace(/\s*✅.*$/, ""));
+		.map((m) => removeStamp(m[1]));
 
 	const newMain =
 		returnedItems.length > 0
@@ -79,32 +87,46 @@ export function legacyReturnContent(
 	return { content: newContent, cursorLine };
 }
 
+const CHECKED_ITEM_LINE = /^\s*[-*+] \[[xX]\] .+$/;
+// A line 1.1.9 dropped without anything being lost: blank, or a checkbox with
+// no text.
+const EMPTY_LINE = /^\s*(?:[-*+] \[.\]\s*)?$/;
+
+// `kept` is everything under the completed heading, as written, when it holds
+// more than checked tasks; null when it holds nothing else, which is the only
+// case 1.1.9 handled without losing text.
 function legacySplitContent(content: string, ctx: SortContext): {
 	main: string;
 	completedItems: string[];
+	kept: string[] | null;
 } {
 	const headerRegex = getHeaderRegex(ctx);
 	const match = headerRegex.exec(content);
 
 	if (!match) {
-		return { main: content, completedItems: [] };
+		return { main: content, completedItems: [], kept: null };
 	}
 
 	const main = content.substring(0, match.index).trimEnd();
-	const afterHeader = content
-		.substring(match.index + match[0].length)
-		.trimStart();
+	const rawAfterHeader = content.substring(match.index + match[0].length);
+	const afterHeader = rawAfterHeader.trimStart();
 
 	const itemRegex = /^(\s*[-*+] \[[xX]\] .+)$/gm;
 	const completedItems = [...afterHeader.matchAll(itemRegex)].map(
 		(m) => m[1]
 	);
 
-	return { main, completedItems };
+	const sectionLines = rawAfterHeader.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd().split("\n");
+	const hasOtherText = sectionLines.some((line) => !CHECKED_ITEM_LINE.test(line) && !EMPTY_LINE.test(line));
+
+	return { main, completedItems, kept: hasOtherText ? sectionLines : null };
 }
 
 export function legacyMoveContent(content: string, cursorLine: number, ctx: SortContext): { content: string; cursorLine: number } | null {
-	const { main, completedItems: existing } = legacySplitContent(content, ctx);
+	const { main, completedItems, kept } = legacySplitContent(content, ctx);
+	// With other text under the heading, the whole section stays as written
+	// and the new items go above or below it.
+	const existing = kept ?? completedItems;
 
 	const completedRegex = /^([ \t]*[-*+] \[[xX]\] \S.*)\r?\n?/gm;
 	const newItems = [...main.matchAll(completedRegex)].map((m) => m[1]);
@@ -120,8 +142,9 @@ export function legacyMoveContent(content: string, cursorLine: number, ctx: Sort
 	}
 
 	const stamped = newItems.map((item) => {
-		if (ctx.settings.dateStamp && !/ ✅ \S/.test(item)) {
-			return `${item} ✅ ${ctx.formatNow(ctx.settings.dateFormat)}`;
+		if (ctx.settings.removeOtherDates) return removeCompletionDates(item);
+		if (ctx.settings.dateStamp && !hasCompletionDate(item)) {
+			return addStamp(item, ctx.formatNow(ctx.settings.dateFormat));
 		}
 		return item;
 	});
@@ -145,10 +168,12 @@ export function legacyMoveContent(content: string, cursorLine: number, ctx: Sort
 }
 
 export function legacyRestoreContent(content: string, ctx: SortContext): { content: string; count: number } {
-	const { main, completedItems } = legacySplitContent(content, ctx);
-	const restored = completedItems.map((item) =>
-		item.replace(/\[[xX]\]/, "[ ]").replace(/\s*✅.*$/, "")
-	);
+	const { main, completedItems, kept } = legacySplitContent(content, ctx);
+	const reopen = (item: string) => removeStamp(item.replace(/\[[xX]\]/, "[ ]"));
+	// Other text under the heading comes back with the tasks, in its place.
+	const restored = kept
+		? kept.map((line) => (CHECKED_ITEM_LINE.test(line) ? reopen(line) : line))
+		: completedItems.map(reopen);
 	return { content: `${main}\n${restored.join("\n")}`.trim(), count: completedItems.length };
 }
 

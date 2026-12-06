@@ -212,6 +212,11 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 						"Turned on again in these folders and notes",
 						"No exceptions. A folder or a note listed here stays on inside a folder that is turned off. To use CheckSorted only in a few places, turn off the whole vault above and list those folders and notes here."
 					),
+					this.ruleList(
+						"removeDatesIn",
+						"Remove completion dates in these folders and notes",
+						"Nowhere. Other task plugins, such as Tasks or Task Genius, can add a date like ✅ 2026-01-31 when you tick an item. In a folder or a note listed here, CheckSorted takes that date off when it moves the item. Add the whole vault to do this everywhere. Shopping lists always do this. It has no effect while CheckSorted's own date stamp is on."
+					),
 				],
 			},
 			{
@@ -239,10 +244,10 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 		];
 	}
 
-	// One of the two lists of rules from the settings, with add and remove. A
-	// rule names a folder or a single note.
+	// One of the lists of rules from the settings, with add and remove. A rule
+	// names a folder or a single note.
 	private ruleList(
-		key: "offFolders" | "onFolders",
+		key: "offFolders" | "onFolders" | "removeDatesIn",
 		heading: string,
 		emptyState: string
 	): SettingDefinitionItem<SettingKey> {
@@ -263,9 +268,15 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 			addItem: {
 				name: "Add folder or note",
 				action: () => {
-					// A folder or a note is in one list at most.
 					new RuleTargetPicker(this.app, (target) => {
-						void this.plugin.setRule(ruleKey(target), key === "offFolders");
+						const rule = ruleKey(target);
+						if (key === "removeDatesIn") {
+							if (!this.plugin.settings.removeDatesIn.includes(rule)) this.plugin.settings.removeDatesIn.push(rule);
+							void this.plugin.saveRules();
+							return;
+						}
+						// A folder or a note is in one of the on and off lists at most.
+						void this.plugin.setRule(rule, key === "offFolders");
 					}).open();
 				},
 			},

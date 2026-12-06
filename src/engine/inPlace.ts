@@ -1,4 +1,5 @@
 import type { SortContext } from "./context";
+import { addStamp, hasCompletionDate, removeCompletionDates, removeStamp } from "./stamp";
 
 // The "In-place list sorting" method: completed tasks stay in their own list.
 
@@ -64,8 +65,10 @@ export function sortLinesInPlace(content: string, ctx: SortContext): { lines: st
 					if (checkbox === "/") state = 1;
 					else if (checkbox === "x" || checkbox === "X") {
 						state = 2;
-						if (ctx.settings.dateStamp && !/ ✅ \S/.test(line)) {
-							line = line + ` ✅ ${ctx.formatNow(ctx.settings.dateFormat)}`;
+						if (ctx.settings.removeOtherDates) {
+							line = removeCompletionDates(line);
+						} else if (ctx.settings.dateStamp && !hasCompletionDate(line)) {
+							line = addStamp(line, ctx.formatNow(ctx.settings.dateFormat));
 						}
 					}
 
@@ -137,7 +140,7 @@ export function restoreInPlaceContent(content: string): { content: string; count
 		const match = lineRegex.exec(lines[i]);
 		if (match) {
 			const prefix = match[1];
-			const rest = match[2].replace(/\s*✅.*$/, "");
+			const rest = removeStamp(match[2]);
 			lines[i] = `${prefix}[ ] ${rest}`;
 			count++;
 		}

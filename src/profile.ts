@@ -110,6 +110,11 @@ export function rulesTurnOff(notePath: string | undefined, settings: CheckSorted
 	return off;
 }
 
+// Whether a note is in one of the listed folders, or is listed itself.
+export function listCovers(list: string[] | undefined, notePath: string | undefined): boolean {
+	return !!notePath && (list ?? []).some((rule) => ruleCovers(rule, notePath));
+}
+
 // Puts a note's own switch and the rules in the settings together.
 export function resolveProfile(
 	noteSwitch: NoteSwitch,
@@ -121,7 +126,7 @@ export function resolveProfile(
 	return rulesTurnOff(notePath, settings) ? PROFILE_OFF : null;
 }
 
-export function effectiveSettings(global: CheckSortedSettings, profile: Profile): EffectiveSettings {
+export function effectiveSettings(global: CheckSortedSettings, profile: Profile, notePath?: string): EffectiveSettings {
 	if (profile === SHOPPING_LIST) {
 		return {
 			...global,
@@ -138,6 +143,8 @@ export function effectiveSettings(global: CheckSortedSettings, profile: Profile)
 			dedupeCompleted: true,
 			mergeActiveDuplicates: global.shoppingMergeDuplicates !== false,
 			collapseCompleted: true,
+			// For the same reason, a date another plugin adds is taken off.
+			removeOtherDates: true,
 		};
 	}
 	if (profile === PROFILE_OFF) {
@@ -152,6 +159,7 @@ export function effectiveSettings(global: CheckSortedSettings, profile: Profile)
 			dedupeCompleted: false,
 			mergeActiveDuplicates: false,
 			collapseCompleted: false,
+			removeOtherDates: false,
 		};
 	}
 	return {
@@ -160,5 +168,7 @@ export function effectiveSettings(global: CheckSortedSettings, profile: Profile)
 		dedupeCompleted: false,
 		mergeActiveDuplicates: false,
 		collapseCompleted: false,
+		// Not while CheckSorted adds dates itself: the two cannot both hold.
+		removeOtherDates: !global.dateStamp && listCovers(global.removeDatesIn, notePath),
 	};
 }

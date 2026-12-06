@@ -35,9 +35,10 @@ Styles are in `styles.css`. Source lives in `src/`:
 - `main.ts`: the plugin itself. It registers everything with Obsidian and runs the commands on the editor.
 - `engine/`: the sorting rules as plain text in, text out, with no Obsidian code, so they can be tested directly.
   - `completedArea.ts`: sorting with "Keep sub-tasks with their parent" on.
-  - `legacy.ts`: the 1.1.x rules, used while that setting is off. This file is frozen: the comparison test checks it against release 1.1.9.
+  - `legacy.ts`: the 1.1.x rules, used while that setting is off. This file is frozen: the comparison test checks it against release 1.1.9. The one intended difference is that text under the completed heading is no longer deleted, and the test allows exactly that.
   - `inPlace.ts`: the "In-place list sorting" method.
   - `list.ts`, `duplicates.ts`: the extra rules for shopping lists (each item kept once).
+  - `stamp.ts`: completion dates on a task line: adding, finding and removing them without touching the rest of the line.
   - `lines.ts`, `heading.ts`, `diff.ts`, `autoSort.ts`, `suggestion.ts`, `context.ts`: shared helpers.
 - `profile.ts`: what CheckSorted does in each note. The note's `checksorted` property (`off`, `on` or `shopping-list`) and the rules in the settings (lists of folders and notes) resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
 - `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, folding the completed area, and writing changes back to the editor).

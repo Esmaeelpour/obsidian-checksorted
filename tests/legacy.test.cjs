@@ -1,5 +1,11 @@
 // With the 1.2.0 options off (the default), sorting must behave exactly like
 // 1.1.9: same resulting text and same cursor line on thousands of random notes.
+//
+// One difference is intended. 1.1.9 deleted every line under the completed
+// heading that was not a checked task (notes, cancelled tasks, other headings)
+// when it moved or restored items. Those lines are now kept. For such notes the
+// test checks that nothing else changed: all of 1.1.9's lines are still there,
+// in the same order, and the only additions are lines 1.1.9 had deleted.
 // Run after `npm run build`: node tests/legacy.test.cjs [iterations]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -70,11 +76,46 @@ const variants = [
 	{ ...DEFAULT_SETTINGS, sortMethod: "in-place", dateStamp: true },
 ];
 const ops = ["move", "moveSilent", "return", "returnClean", "restore", "clear", "sync"];
+// The operations that rebuilt the completed area in 1.1.9, deleting other text.
+const LOSSY_OPS = new Set(["move", "moveSilent", "restore", "sync"]);
+
+const meaningful = (text) => text.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+const headingOf = (settings) => `${"#".repeat(Number(settings.completedAreaHierarchy))} ${settings.completedAreaName}`;
+
+// The lines under the completed heading of a note, trimmed; [] without one.
+function completedLines(note, settings) {
+	const lines = note.split("\n");
+	const at = lines.indexOf(headingOf(settings));
+	return at < 0 ? [] : meaningful(lines.slice(at + 1).join("\n"));
+}
+
+// Checks that `now` is `old` plus lines that 1.1.9 deleted from the completed
+// area, and nothing else.
+function assertOnlyKeepsMore(now, old, note, settings) {
+	const were = completedLines(note, settings);
+	const allowed = new Set([...were, headingOf(settings)]);
+	const oldLines = meaningful(old);
+	const nowLines = meaningful(now);
+	let next = 0;
+	const added = [];
+	for (const line of nowLines) {
+		if (next < oldLines.length && line === oldLines[next]) next++;
+		else added.push(line);
+	}
+	assert.equal(next, oldLines.length, "a line 1.1.9 kept is missing or out of order");
+	assert.ok(added.length > 0, "differs from 1.1.9 without keeping more");
+	for (const line of added) assert.ok(allowed.has(line), `unexpected new line: ${line}`);
+	// Text that was under the heading and is not a task is still in the note.
+	for (const line of were) {
+		if (!/^[-*+] \[.\]/.test(line)) assert.ok(nowLines.includes(line), `lost: ${line}`);
+	}
+}
 
 (async () => {
 	const oldBuild = await reference();
 	const iterations = Number(process.argv[2] ?? 5000);
 
+	let kept = 0;
 	check(`${iterations} random notes match 1.1.9`, () => {
 		for (let i = 0; i < iterations; i++) {
 			const settings = pick(variants);
@@ -98,6 +139,11 @@ const ops = ["move", "moveSilent", "return", "returnClean", "restore", "clear", 
 			const a = run(current, op, note, cursor, ch);
 			const b = run(old, op, note, cursor, ch);
 			try {
+				if (a.text !== b.text && LOSSY_OPS.has(op) && settings.sortMethod !== "in-place") {
+					assertOnlyKeepsMore(a.text, b.text, note, settings);
+					kept++;
+					continue;
+				}
 				assert.equal(a.text, b.text);
 				assert.equal(a.cursor.line, b.cursor.line, "cursor line");
 			} catch (e) {
@@ -106,5 +152,6 @@ const ops = ["move", "moveSilent", "return", "returnClean", "restore", "clear", 
 		}
 	});
 
+	console.log(`legacy: in ${kept} of ${iterations} notes, text that 1.1.9 deleted is now kept`);
 	report("legacy");
 })();

@@ -1,4 +1,5 @@
 // Helpers for working on a note as a list of lines. No Obsidian code here.
+import { removeStamp } from "./stamp";
 
 // A document line tagged with its original line number (-1 for inserted lines),
 // so the cursor can follow its line through a rearrangement.
@@ -9,7 +10,6 @@ export interface DocLine {
 
 export const TASK_LINE = /^([ \t]*[-*+] \[)(.)(\].*)$/;
 export const CHECKED_TASK = /^[ \t]*[-*+] \[[xX]\] \S/;
-export const DATE_STAMP = /\s*✅.*$/;
 
 export function toDocLines(content: string): DocLine[] {
 	return content.split("\n").map((text, src) => ({ text, src }));
@@ -101,7 +101,7 @@ export function reopenBlock(lines: DocLine[]): DocLine[] {
 		const state = taskState(line.text);
 		if (state === null) return line;
 		const text = state === "x" || state === "X" ? withTaskState(line.text, " ") : line.text;
-		return { text: text.replace(DATE_STAMP, ""), src: line.src };
+		return { text: removeStamp(text), src: line.src };
 	});
 }
 

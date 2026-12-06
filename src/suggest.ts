@@ -5,6 +5,7 @@ import {
 	EditorSuggestContext,
 	EditorSuggestTriggerInfo,
 } from "obsidian";
+import { removeStamp } from "./engine/stamp";
 import type CheckSortedPlugin from "./main";
 
 interface CheckboxSuggestion {
@@ -55,6 +56,10 @@ export class CheckboxSuggest extends EditorSuggest<CheckboxSuggestion> {
 
 		const query = line.substring(textStart, cursor.ch);
 		if (query.trim().length === 0) return null;
+		// Obsidian gives the popup to the first plugin that asks for it, so
+		// only ask when there is something to offer. Otherwise another
+		// plugin's menu (Tasks, for one) would never get its turn here.
+		if (this.find(editor, cursor.line, query).length === 0) return null;
 
 		return {
 			start: { line: cursor.line, ch: textStart },
@@ -64,9 +69,13 @@ export class CheckboxSuggest extends EditorSuggest<CheckboxSuggestion> {
 	}
 
 	getSuggestions(context: EditorSuggestContext): CheckboxSuggestion[] {
-		const query = context.query.toLowerCase();
-		const currentLine = context.start.line;
-		const lines = context.editor.getValue().split("\n");
+		return this.find(context.editor, context.start.line, context.query);
+	}
+
+	// Tasks elsewhere in the note whose text starts with what was typed.
+	private find(editor: Editor, currentLine: number, typed: string): CheckboxSuggestion[] {
+		const query = typed.toLowerCase();
+		const lines = editor.getValue().split("\n");
 		const itemRegex = /^\s*[-*+] \[([ xX/])\] (.*)$/;
 
 		const seen = new Set<string>();
@@ -78,7 +87,7 @@ export class CheckboxSuggest extends EditorSuggest<CheckboxSuggestion> {
 			if (!m) continue;
 
 			// Match on the task text only, ignoring any "✅ <date>" stamp.
-			const text = m[2].replace(/\s*✅.*$/, "").trim();
+			const text = removeStamp(m[2]).trim();
 			if (!text || !text.toLowerCase().startsWith(query)) continue;
 
 			const checked = m[1] !== " " && m[1] !== "/";

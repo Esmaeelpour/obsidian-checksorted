@@ -22,6 +22,9 @@ export interface CheckSortedSettings {
 	// when these held folders only.
 	offFolders: string[];
 	onFolders: string[];
+	// Folders and notes ("/" for the whole vault) where a completion date that
+	// another plugin adds to a ticked item is removed when the item is moved.
+	removeDatesIn: string[];
 }
 
 // The settings in effect for one note: the global settings, with the note's
@@ -35,6 +38,8 @@ export interface EffectiveSettings extends CheckSortedSettings {
 	mergeActiveDuplicates: boolean;
 	// Keep the completed area folded.
 	collapseCompleted: boolean;
+	// Remove completion dates that other plugins add to ticked items.
+	removeOtherDates: boolean;
 }
 
 export const DEFAULT_SETTINGS: CheckSortedSettings = {
@@ -55,4 +60,5 @@ export const DEFAULT_SETTINGS: CheckSortedSettings = {
 	shoppingMergeDuplicates: true,
 	offFolders: [],
 	onFolders: [],
+	removeDatesIn: [],
 };

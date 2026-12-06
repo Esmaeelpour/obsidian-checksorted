@@ -1,15 +1,15 @@
 import { DocLine, blockEnd, collapseBlankRuns, isBlank, reopenBlock } from "./lines";
+import { removeCompletionDates } from "./stamp";
 
 // Duplicate handling works on top-level tasks only: a task at the left margin,
 // together with whatever is indented under it. Indented sub-tasks are never
 // compared with anything.
 const TOP_TASK = /^[-*+] \[(.)\] (.*)$/;
-const STAMP = /\s*✅.*$/;
 
 // The text of a top-level task as written, without checkbox or date stamp.
 export function itemText(line: string): string | null {
 	const match = TOP_TASK.exec(line);
-	return match ? match[2].replace(STAMP, "").trim() : null;
+	return match ? removeCompletionDates(match[2]).trim() : null;
 }
 
 // Two items are the same when their whole text matches, ignoring capitals and
@@ -57,7 +57,7 @@ export function isDone(segment: Segment): boolean {
 function childKey(text: string): string {
 	const trimmed = text.trim();
 	const task = /^[-*+] \[.\] (.*)$/.exec(trimmed);
-	return task ? `task:${task[1].replace(STAMP, "").trim().replace(/\s+/g, " ").toLowerCase()}` : trimmed;
+	return task ? `task:${removeCompletionDates(task[1]).trim().replace(/\s+/g, " ").toLowerCase()}` : trimmed;
 }
 
 // Moves the notes and sub-items of `removed` under `survivor`, skipping any the

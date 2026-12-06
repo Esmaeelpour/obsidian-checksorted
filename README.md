@@ -80,6 +80,18 @@ The lists follow your folders and notes when you rename or move them in Obsidian
 
 Kanban boards and Excalidraw drawings are other plugins' data stored as Markdown, so CheckSorted always leaves them alone.
 
+#### Works alongside other task plugins
+
+CheckSorted moves lines and leaves the rest to you and your other plugins.
+
+- **Everything on the line is kept.** Tags, block IDs, due dates and other fields from plugins such as Tasks or Dataview travel with the task. A date stamp is added in front of a block ID, so links to the block keep working, and unticking removes only the stamp.
+- **Dates from other plugins, where you want them gone.** Tasks and Task Genius can add a date like `✅ 2026-01-31` when you tick an item. In **Settings → Notes and folders**, list the folders or notes where CheckSorted should take that date off as it moves the item, or add the whole vault. Shopping lists always do this.
+- **One popup at a time.** CheckSorted only opens its autocomplete when it has a matching task to offer, so the Tasks plugin's own menu still appears on task lines. If Tasks was enabled before CheckSorted, Tasks answers first on every task line; that order is decided by Obsidian.
+- **Sync is left alone.** When a note changes on disk, because another device synced it or another app wrote it, CheckSorted does not sort it again. The device where you ticked the box has already done that.
+- **Nothing under the completed heading is deleted** by a move: notes, cancelled tasks and later headings stay where they are.
+
+Only `[x]` items are moved. Tasks with other statuses, such as cancelled `[-]`, stay in place.
+
 #### Sync both ways in one click
 
 The sidebar ribbon runs a full pass: completed tasks move down, anything you un-ticked moves back up, and leftover empty checkboxes are swept away; so neither list ever drifts out of sync.
@@ -180,6 +192,7 @@ Unchecking an item in the completed area automatically returns it to the main li
 | Date format | `YYYY-MM-DD` | [Moment.js](https://momentjs.com/docs/#/displaying/format/) format for the stamp |
 | New items order | Append | Add new completed items at the bottom or top of the section |
 | Merge duplicate items | On | In shopping lists: when you add an item that is already on the list, keep the new line and remove the older one |
+| Remove completion dates in these folders and notes | Nowhere | Where CheckSorted takes off a completion date that another plugin added to a ticked item |
 
 Shopping lists follow their own rules for some of these: auto-move is always on (also in Reading view), new items go to the top of the history, sub-tasks and notes stay with their item, and no date stamp is added.
 
