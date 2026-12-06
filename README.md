@@ -72,8 +72,11 @@ CheckSorted works everywhere by default, and you decide where it should not.
 
 - **One note:** right-click it and choose **Turn CheckSorted off for this note**, or run the command **Turn on or off for current note**. This sets the property `checksorted: off`. In that note nothing is sorted, suggested or added to the editor.
 - **A folder:** right-click it and choose **Turn CheckSorted off in this folder**. Every note inside is then left alone, at any depth. A folder inside it can be turned back on the same way, and the closest folder decides.
-- **Only a few folders:** in **Settings → Notes and folders**, turn off the whole vault and list the folders where CheckSorted should work.
-- **A note always has the last word:** `checksorted: on` keeps a note working inside a folder that is off.
+- **Without touching the note:** in **Settings → Notes and folders**, add folders or single notes to the list of places where CheckSorted is off. A note listed there is left alone without getting a property.
+- **Only a few places:** on the same page, turn off the whole vault and list the folders and notes where CheckSorted should work.
+- **The most specific rule wins:** a note's own `checksorted` property first, then a rule for that note, then the closest listed folder. So `checksorted: on` keeps a note working inside a folder that is off.
+
+The lists follow your folders and notes when you rename or move them in Obsidian.
 
 Kanban boards and Excalidraw drawings are other plugins' data stored as Markdown, so CheckSorted always leaves them alone.
 

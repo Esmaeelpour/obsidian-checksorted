@@ -16,8 +16,10 @@ export interface CheckSortedSettings {
 	touchDeleteButton: boolean;
 	// Added in 1.3.0. Only affects notes turned into shopping lists.
 	shoppingMergeDuplicates: boolean;
-	// Folder rules: where CheckSorted is off, and folders inside those where it
-	// is on again. Paths without a trailing slash; "/" is the whole vault.
+	// Rules: the folders and notes where CheckSorted is off, and the folders
+	// and notes inside those where it is on again. Paths of folders (without a
+	// trailing slash) and of notes; "/" is the whole vault. The names date from
+	// when these held folders only.
 	offFolders: string[];
 	onFolders: string[];
 }

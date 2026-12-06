@@ -39,7 +39,7 @@ Styles are in `styles.css`. Source lives in `src/`:
   - `inPlace.ts`: the "In-place list sorting" method.
   - `list.ts`, `duplicates.ts`: the extra rules for shopping lists (each item kept once).
   - `lines.ts`, `heading.ts`, `diff.ts`, `autoSort.ts`, `suggestion.ts`, `context.ts`: shared helpers.
-- `profile.ts`: what CheckSorted does in each note. The note's `checksorted` property (`off`, `on` or `shopping-list`) and the folder rules in the settings resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
+- `profile.ts`: what CheckSorted does in each note. The note's `checksorted` property (`off`, `on` or `shopping-list`) and the rules in the settings (lists of folders and notes) resolve to a set of option values on top of the global settings. The only code specific to shopping lists is `engine/list.ts`.
 - `editor/`: editor behavior (the delete button, date stamps, Ctrl/Cmd+click, folding the completed area, and writing changes back to the editor).
 - `readingView.ts`: auto-move in Reading view.
 - `suggest.ts`: task autocomplete.

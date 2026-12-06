@@ -33,7 +33,7 @@ import {
 	ownedByOtherPlugin,
 	PROFILE_OFF,
 	PROFILE_PROPERTY,
-	folderIsOff,
+	rulesTurnOff,
 	noteSwitchFromProperties,
 	noteSwitchFromValue,
 	PROFILE_ON,
@@ -211,9 +211,9 @@ export default class CheckSortedPlugin extends Plugin {
 			})
 		);
 
-		// Keep the folder rules pointing at the right folders.
-		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => void this.folderMoved(file, oldPath)));
-		this.registerEvent(this.app.vault.on("delete", (file) => void this.folderMoved(file, file.path, true)));
+		// Keep the rules pointing at the right folders and notes.
+		this.registerEvent(this.app.vault.on("rename", (file, oldPath) => void this.ruleTargetMoved(file, oldPath)));
+		this.registerEvent(this.app.vault.on("delete", (file) => void this.ruleTargetMoved(file, file.path, true)));
 
 		// A shopping list opens with its completed area folded.
 		this.registerEvent(
@@ -558,7 +558,7 @@ export default class CheckSortedPlugin extends Plugin {
 	}
 
 	// ---- Turning CheckSorted on or off for a note or a folder ----
-	// See profile.ts for how the note's property and the folder rules combine.
+	// See profile.ts for how the note's property and the rules combine.
 
 	private async toggleNote(file: TFile): Promise<void> {
 		if (ownedByOtherPlugin(await this.app.vault.cachedRead(file))) {
@@ -566,17 +566,40 @@ export default class CheckSortedPlugin extends Plugin {
 			return;
 		}
 
-		const wasOff = this.settingsForFile(file).profile === PROFILE_OFF;
-		const offByFolder = folderIsOff(file.path, this.settings);
-		await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
-			// Say no more than needed: only write a property where the note has
-			// to differ from its folder.
-			if (wasOff && offByFolder) properties[PROFILE_PROPERTY] = PROFILE_ON;
-			else if (wasOff || offByFolder) delete properties[PROFILE_PROPERTY];
-			else properties[PROFILE_PROPERTY] = PROFILE_OFF;
-		});
+		const isOff = () => this.settingsForFile(file).profile === PROFILE_OFF;
+		const wasOff = isOff();
+		// A rule in the settings for this very note goes first. Often that is
+		// all it takes.
+		if (this.dropRule(file.path)) await this.saveRules();
+		if (isOff() === wasOff) {
+			const offByRules = rulesTurnOff(file.path, this.settings);
+			await this.app.fileManager.processFrontMatter(file, (properties: Record<string, unknown>) => {
+				// Say no more than needed: only write a property where the note
+				// has to differ from its folder.
+				if (wasOff && offByRules) properties[PROFILE_PROPERTY] = PROFILE_ON;
+				else if (wasOff || offByRules) delete properties[PROFILE_PROPERTY];
+				else properties[PROFILE_PROPERTY] = PROFILE_OFF;
+			});
+		}
 		new Notice(wasOff ? "CheckSorted is on for this note." : "CheckSorted is off for this note.");
 		this.app.workspace.updateOptions();
+	}
+
+	// Takes a folder or a note out of both lists of rules. Returns whether it
+	// was in one.
+	private dropRule(key: string): boolean {
+		const { offFolders, onFolders } = this.settings;
+		this.settings.offFolders = offFolders.filter((path) => path !== key);
+		this.settings.onFolders = onFolders.filter((path) => path !== key);
+		return this.settings.offFolders.length !== offFolders.length || this.settings.onFolders.length !== onFolders.length;
+	}
+
+	// Lists a folder or a note as off or on in the settings, replacing any rule
+	// it already had.
+	async setRule(key: string, off: boolean): Promise<void> {
+		this.dropRule(key);
+		(off ? this.settings.offFolders : this.settings.onFolders).push(key);
+		await this.saveRules();
 	}
 
 	// How a folder is named in the rules.
@@ -584,28 +607,27 @@ export default class CheckSortedPlugin extends Plugin {
 		return folder.isRoot() ? VAULT_ROOT : folder.path;
 	}
 
-	// Whether notes directly inside a folder are off by the folder rules.
+	// Whether notes directly inside a folder are off by the rules.
 	folderRuleIsOff(folder: TFolder): boolean {
-		return folderIsOff(folder.isRoot() ? "note" : `${folder.path}/note`, this.settings);
+		return rulesTurnOff(folder.isRoot() ? "note" : `${folder.path}/note`, this.settings);
 	}
 
 	async toggleFolder(folder: TFolder): Promise<void> {
 		const key = this.ruleKey(folder);
 		const wasOff = this.folderRuleIsOff(folder);
-		this.settings.offFolders = this.settings.offFolders.filter((path) => path !== key);
-		this.settings.onFolders = this.settings.onFolders.filter((path) => path !== key);
+		this.dropRule(key);
 		if (!wasOff) {
 			this.settings.offFolders.push(key);
 		} else if (this.folderRuleIsOff(folder)) {
 			// Still off because a folder above it is off: make it an exception.
 			this.settings.onFolders.push(key);
 		}
-		await this.saveFolderRules();
+		await this.saveRules();
 		const name = folder.isRoot() ? "the whole vault" : `"${folder.path}"`;
 		new Notice(wasOff ? `CheckSorted is on in ${name}.` : `CheckSorted is off in ${name}.`);
 	}
 
-	async saveFolderRules(): Promise<void> {
+	async saveRules(): Promise<void> {
 		await this.saveSettings();
 		// Redraw what the plugin adds to open editors, and the lists on the
 		// settings page, which Obsidian otherwise keeps as they were.
@@ -613,9 +635,10 @@ export default class CheckSortedPlugin extends Plugin {
 		this.settingTab.update();
 	}
 
-	// A folder was renamed, moved or deleted: carry its rules along.
-	private async folderMoved(file: TAbstractFile, oldPath: string, deleted = false): Promise<void> {
-		if (!(file instanceof TFolder)) return;
+	// A folder or a note was renamed, moved or deleted: carry its rules along,
+	// and those of everything inside a folder.
+	private async ruleTargetMoved(file: TAbstractFile, oldPath: string, deleted = false): Promise<void> {
+		if (!this.settings.offFolders.length && !this.settings.onFolders.length) return;
 		let changed = false;
 		const carry = (paths: string[]): string[] => {
 			const next: string[] = [];
@@ -629,7 +652,7 @@ export default class CheckSortedPlugin extends Plugin {
 		};
 		this.settings.offFolders = carry(this.settings.offFolders);
 		this.settings.onFolders = carry(this.settings.onFolders);
-		if (changed) await this.saveFolderRules();
+		if (changed) await this.saveRules();
 	}
 
 	// ---- Shopping lists ----

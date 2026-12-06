@@ -1,4 +1,4 @@
-import { App, FuzzySuggestModal, PluginSettingTab, SettingDefinitionItem, TFolder } from "obsidian";
+import { App, FuzzySuggestModal, PluginSettingTab, SettingDefinitionItem, TAbstractFile, TFolder } from "obsidian";
 import type CheckSortedPlugin from "./main";
 import { formatNow } from "./dates";
 import { VAULT_ROOT } from "./profile";
@@ -6,28 +6,35 @@ import { CheckSortedSettings, DEFAULT_SETTINGS } from "./settings";
 
 type SettingKey = keyof CheckSortedSettings;
 
-// Lets the user pick one folder of the vault.
-class FolderPicker extends FuzzySuggestModal<TFolder> {
-	constructor(app: App, private onPick: (folder: TFolder) => void) {
-		super(app);
-		this.setPlaceholder("Choose a folder");
-	}
-
-	getItems(): TFolder[] {
-		return this.app.vault.getAllFolders(true);
-	}
-
-	getItemText(folder: TFolder): string {
-		return folderLabel(folder.isRoot() ? VAULT_ROOT : folder.path);
-	}
-
-	onChooseItem(folder: TFolder): void {
-		this.onPick(folder);
-	}
+// How a folder or a note is named in the rules (see profile.ts).
+function ruleKey(target: TAbstractFile): string {
+	return target instanceof TFolder && target.isRoot() ? VAULT_ROOT : target.path;
 }
 
-function folderLabel(path: string): string {
-	return path === VAULT_ROOT ? "Whole vault" : path;
+// How a rule is shown: folders end in a slash, notes keep their file name.
+function ruleLabel(key: string, isFolder: boolean): string {
+	if (key === VAULT_ROOT) return "Whole vault";
+	return isFolder ? `${key}/` : key;
+}
+
+// Lets the user pick one folder or one note of the vault.
+class RuleTargetPicker extends FuzzySuggestModal<TAbstractFile> {
+	constructor(app: App, private onPick: (target: TAbstractFile) => void) {
+		super(app);
+		this.setPlaceholder("Choose a folder or a note");
+	}
+
+	getItems(): TAbstractFile[] {
+		return [...this.app.vault.getAllFolders(true), ...this.app.vault.getMarkdownFiles()];
+	}
+
+	getItemText(target: TAbstractFile): string {
+		return ruleLabel(ruleKey(target), target instanceof TFolder);
+	}
+
+	onChooseItem(target: TAbstractFile): void {
+		this.onPick(target);
+	}
 }
 
 export class CheckSortedSettingTab extends PluginSettingTab {
@@ -191,19 +198,19 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 						items: [
 							{
 								name: "Turn CheckSorted off or on for a note",
-								desc: "Right-click a note, or run the command \"CheckSorted: Turn on or off for current note\". This sets the note's \"checksorted\" property to \"off\" or \"on\", which always wins over the folder rules below. Kanban boards and Excalidraw drawings are always left alone.",
+								desc: "Right-click a note, or run the command \"CheckSorted: Turn on or off for current note\". This sets the note's \"checksorted\" property to \"off\" or \"on\", which always wins over the lists below. To leave the note itself untouched, add it to a list below instead. Kanban boards and Excalidraw drawings are always left alone.",
 							},
 						],
 					},
-					this.folderList(
+					this.ruleList(
 						"offFolders",
-						"Turned off in these folders",
-						"CheckSorted is on in every folder. Right-click a folder to turn it off there, or add one here."
+						"Turned off in these folders and notes",
+						"CheckSorted is on everywhere. Right-click a folder to turn it off there, or add a folder or a note here."
 					),
-					this.folderList(
+					this.ruleList(
 						"onFolders",
-						"Turned on again in these folders",
-						"No exceptions. A folder listed here stays on inside a folder that is turned off. To use CheckSorted only in a few folders, turn off the whole vault above and list those folders here."
+						"Turned on again in these folders and notes",
+						"No exceptions. A folder or a note listed here stays on inside a folder that is turned off. To use CheckSorted only in a few places, turn off the whole vault above and list those folders and notes here."
 					),
 				],
 			},
@@ -232,33 +239,33 @@ export class CheckSortedSettingTab extends PluginSettingTab {
 		];
 	}
 
-	// A list of folders from the settings, with add and remove.
-	private folderList(
+	// One of the two lists of rules from the settings, with add and remove. A
+	// rule names a folder or a single note.
+	private ruleList(
 		key: "offFolders" | "onFolders",
 		heading: string,
 		emptyState: string
 	): SettingDefinitionItem<SettingKey> {
-		const other = key === "offFolders" ? "onFolders" : "offFolders";
-		const changed = () => void this.plugin.saveFolderRules();
+		// A rule whose target is gone is shown as the kind its path looks like.
+		const isFolder = (path: string) => {
+			const target = this.app.vault.getAbstractFileByPath(path);
+			return target ? target instanceof TFolder : !path.endsWith(".md");
+		};
 		return {
 			type: "list",
 			heading,
 			emptyState,
-			items: this.plugin.settings[key].map((path) => ({ name: folderLabel(path) })),
+			items: this.plugin.settings[key].map((path) => ({ name: ruleLabel(path, isFolder(path)) })),
 			onDelete: (index: number) => {
 				this.plugin.settings[key].splice(index, 1);
-				changed();
+				void this.plugin.saveRules();
 			},
 			addItem: {
-				name: "Add folder",
+				name: "Add folder or note",
 				action: () => {
-					new FolderPicker(this.app, (folder) => {
-						const path = folder.isRoot() ? VAULT_ROOT : folder.path;
-						const settings = this.plugin.settings;
-						// A folder is in one list at most.
-						settings[other] = settings[other].filter((p) => p !== path);
-						if (!settings[key].includes(path)) settings[key].push(path);
-						changed();
+					// A folder or a note is in one list at most.
+					new RuleTargetPicker(this.app, (target) => {
+						void this.plugin.setRule(ruleKey(target), key === "offFolders");
 					}).open();
 				},
 			},

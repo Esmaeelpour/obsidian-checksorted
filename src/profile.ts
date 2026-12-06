@@ -12,7 +12,8 @@ import type { CheckSortedSettings, EffectiveSettings } from "./settings";
 //      checksorted: shopping-list   a reusable list (see engine/list.ts)
 //      ---
 //
-// 3. The folder rules in the settings: the closest listed folder decides.
+// 3. The rules in the settings, which list folders and single notes: a rule
+//    for the note itself decides, otherwise the closest listed folder.
 // 4. Otherwise CheckSorted is on, with the global settings.
 //
 // The result is a profile: not a separate mode with its own code, but a named
@@ -78,23 +79,27 @@ export function noteSwitchFromProperties(properties: Record<string, unknown> | u
 	return noteSwitchFromValue(properties[PROFILE_PROPERTY]);
 }
 
-// How a folder is written in the folder rules: its path, or "/" for the vault.
+// How a rule in the settings names its target: the path of a folder or of a
+// note, or "/" for the whole vault.
 export const VAULT_ROOT = "/";
 
-function folderHolds(folder: string, notePath: string): boolean {
-	return folder === VAULT_ROOT || notePath.startsWith(`${folder}/`);
+function ruleCovers(rule: string, notePath: string): boolean {
+	return rule === VAULT_ROOT || rule === notePath || notePath.startsWith(`${rule}/`);
 }
 
-// Whether the folder rules turn CheckSorted off for a note. The closest listed
-// folder decides: a folder that is on inside one that is off stays on.
-export function folderIsOff(notePath: string | undefined, settings: CheckSortedSettings): boolean {
+// Whether the rules in the settings turn CheckSorted off for a note. The
+// closest rule decides: a rule for the note itself first, then the nearest
+// listed folder. So a folder or a note that is on inside a folder that is off
+// stays on. (The settings are still called offFolders and onFolders, from when
+// they held folders only.)
+export function rulesTurnOff(notePath: string | undefined, settings: CheckSortedSettings): boolean {
 	if (!notePath) return false;
 	let closest = -1;
 	let off = false;
-	const consider = (folders: string[] | undefined, isOff: boolean) => {
-		for (const folder of folders ?? []) {
-			const depth = folder === VAULT_ROOT ? 0 : folder.length;
-			if (folderHolds(folder, notePath) && depth >= closest) {
+	const consider = (rules: string[] | undefined, isOff: boolean) => {
+		for (const rule of rules ?? []) {
+			const depth = rule === VAULT_ROOT ? 0 : rule.length;
+			if (ruleCovers(rule, notePath) && depth >= closest) {
 				closest = depth;
 				off = isOff;
 			}
@@ -105,7 +110,7 @@ export function folderIsOff(notePath: string | undefined, settings: CheckSortedS
 	return off;
 }
 
-// Puts a note's own switch and the folder rules together.
+// Puts a note's own switch and the rules in the settings together.
 export function resolveProfile(
 	noteSwitch: NoteSwitch,
 	notePath: string | undefined,
@@ -113,7 +118,7 @@ export function resolveProfile(
 ): Profile {
 	if (noteSwitch === PROFILE_ON) return null;
 	if (noteSwitch !== null) return noteSwitch;
-	return folderIsOff(notePath, settings) ? PROFILE_OFF : null;
+	return rulesTurnOff(notePath, settings) ? PROFILE_OFF : null;
 }
 
 export function effectiveSettings(global: CheckSortedSettings, profile: Profile): EffectiveSettings {

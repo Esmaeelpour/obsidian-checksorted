@@ -153,6 +153,150 @@ check("another plugin's note stays off even with checksorted: on", () => {
 	assert.equal(q.ctxFor(L("---", "kanban-plugin: board", "checksorted: on", "---", "- [x] a"), "a.md").settings.profile, "off");
 });
 
+// ---- Rules for single notes ----
+
+check("a note listed as off is off, and nothing else is", () => {
+	const q = inFolders(["Lists/Groceries.md", "Inbox.md"]);
+	assert.equal(q.autoSortContent(TICKED, "Lists/Groceries.md"), TICKED);
+	assert.equal(q.autoSortContent(TICKED, "Inbox.md"), TICKED);
+	assert.equal(q.autoSortContent(TICKED, "Lists/Packing.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Lists/Groceries.md.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Lists/Groceries 2.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Other/Lists/Groceries.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Other/Inbox.md"), SORTED);
+});
+
+check("a note listed as on stays on inside a folder that is off", () => {
+	const q = inFolders(["Work"], ["Work/Today.md"]);
+	assert.equal(q.autoSortContent(TICKED, "Work/Today.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Work/Tomorrow.md"), TICKED);
+});
+
+check("the whole vault can be off with only some notes and folders on", () => {
+	const q = inFolders(["/"], ["Today.md", "Lists", "Work/Tasks.md"]);
+	assert.equal(q.autoSortContent(TICKED, "Today.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Lists/a.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Work/Tasks.md"), SORTED);
+	assert.equal(q.autoSortContent(TICKED, "Work/Other.md"), TICKED);
+	assert.equal(q.autoSortContent(TICKED, "Tomorrow.md"), TICKED);
+});
+
+check("a rule for the note itself beats every folder rule", () => {
+	const q = inFolders(["Work", "Work/Projects/Plan.md"], ["Work/Projects", "Work/Top.md"]);
+	assert.equal(q.isOffNote("", "Work/a.md"), true);
+	assert.equal(q.isOffNote("", "Work/Top.md"), false);
+	assert.equal(q.isOffNote("", "Work/Projects/a.md"), false);
+	assert.equal(q.isOffNote("", "Work/Projects/Plan.md"), true);
+});
+
+check("a note's own property wins over a rule for that note", () => {
+	const on = L("---", "checksorted: on", "---", ...TICKED_LINES);
+	assert.equal(inFolders(["a.md"]).ctxFor(on, "a.md").settings.profile, null);
+	const off = L("---", "checksorted: off", "---", ...TICKED_LINES);
+	assert.equal(inFolders(["/"], ["a.md"]).autoSortContent(off, "a.md"), off);
+	const list = L("---", "checksorted: shopping-list", "---", "- [x] Milk");
+	assert.equal(inFolders(["a.md"]).ctxFor(list, "a.md").settings.profile, "shopping-list");
+	const kanban = L("---", "kanban-plugin: board", "---", "- [x] a");
+	assert.equal(inFolders(["/"], ["a.md"]).ctxFor(kanban, "a.md").settings.profile, "off");
+});
+
+// A plugin with just enough of Obsidian around it to change the rules.
+function withVault(offFolders, onFolders = [], properties = {}) {
+	const q = inFolders([...offFolders], [...onFolders]);
+	q.saved = 0;
+	q.saveSettings = async () => { q.saved++; };
+	q.settingTab = { update: () => {} };
+	q.properties = properties; // by path
+	q.app = {
+		workspace: { updateOptions: () => {} },
+		vault: { cachedRead: async () => "" },
+		metadataCache: { getFileCache: (file) => ({ frontmatter: q.properties[file.path] }) },
+		fileManager: {
+			processFrontMatter: async (file, change) => {
+				const next = { ...(q.properties[file.path] ?? {}) };
+				change(next);
+				q.properties[file.path] = next;
+			},
+		},
+	};
+	return q;
+}
+const rules = (q) => [q.settings.offFolders, q.settings.onFolders];
+const pending = [];
+const checkAsync = (name, fn) => pending.push(fn().then(() => check(name, () => {}), (e) => check(name, () => { throw e; })));
+
+checkAsync("renaming or moving a note carries its rule along", async () => {
+	const q = withVault(["Lists/Groceries.md", "Journal"], ["Journal/Today.md"]);
+	await q.ruleTargetMoved({ path: "Lists/Food.md" }, "Lists/Groceries.md");
+	await q.ruleTargetMoved({ path: "Today.md" }, "Journal/Today.md");
+	assert.deepEqual(rules(q), [["Lists/Food.md", "Journal"], ["Today.md"]]);
+	assert.equal(q.saved, 2);
+	// A note without a rule changes nothing.
+	await q.ruleTargetMoved({ path: "Lists/b.md" }, "Lists/a.md");
+	assert.equal(q.saved, 2);
+});
+
+checkAsync("renaming a folder carries the rules of the notes inside it", async () => {
+	const q = withVault(["Work", "Work/Projects/Plan.md"], ["Work/Top.md", "Workshop/Top.md"]);
+	await q.ruleTargetMoved({ path: "Job" }, "Work");
+	assert.deepEqual(rules(q), [["Job", "Job/Projects/Plan.md"], ["Job/Top.md", "Workshop/Top.md"]]);
+	// Obsidian then reports each note inside it too: nothing left to do.
+	await q.ruleTargetMoved({ path: "Job/Top.md" }, "Work/Top.md");
+	assert.deepEqual(rules(q), [["Job", "Job/Projects/Plan.md"], ["Job/Top.md", "Workshop/Top.md"]]);
+	assert.equal(q.saved, 1);
+});
+
+checkAsync("deleting a note or a folder drops its rules", async () => {
+	const q = withVault(["Lists/Groceries.md", "Work"], ["Work/Top.md", "Keep.md"]);
+	await q.ruleTargetMoved({ path: "Lists/Groceries.md" }, "Lists/Groceries.md", true);
+	await q.ruleTargetMoved({ path: "Work" }, "Work", true);
+	assert.deepEqual(rules(q), [[], ["Keep.md"]]);
+});
+
+checkAsync("a note is in one list at most", async () => {
+	const q = withVault(["a.md"], ["b.md"]);
+	await q.setRule("a.md", false);
+	await q.setRule("b.md", false);
+	await q.setRule("c.md", true);
+	await q.setRule("c.md", true);
+	assert.deepEqual(rules(q), [["c.md"], ["a.md", "b.md"]]);
+});
+
+checkAsync("turning a listed note on or off from its menu removes its rule and leaves the note alone", async () => {
+	const off = withVault(["a.md"]);
+	await off.toggleNote({ path: "a.md" });
+	assert.deepEqual(rules(off), [[], []]);
+	assert.deepEqual(off.properties, {});
+	assert.deepEqual(notices.slice(-1), ["CheckSorted is on for this note."]);
+
+	const on = withVault(["Work"], ["Work/a.md"]);
+	await on.toggleNote({ path: "Work/a.md" });
+	assert.deepEqual(rules(on), [["Work"], []]);
+	assert.deepEqual(on.properties, {});
+	assert.deepEqual(notices.slice(-1), ["CheckSorted is off for this note."]);
+});
+
+checkAsync("where removing the rule is not enough, the note's property does the rest", async () => {
+	// Listed as off inside a folder that is off: needs "on" to come back.
+	const q = withVault(["Work", "Work/a.md"]);
+	await q.toggleNote({ path: "Work/a.md" });
+	assert.deepEqual(rules(q), [["Work"], []]);
+	assert.deepEqual(q.properties, { "Work/a.md": { checksorted: "on" } });
+
+	// Off by its property and also listed as on: both go.
+	const r = withVault([], ["a.md"], { "a.md": { checksorted: "off", tags: ["x"] } });
+	await r.toggleNote({ path: "a.md" });
+	assert.deepEqual(rules(r), [[], []]);
+	assert.deepEqual(r.properties, { "a.md": { tags: ["x"] } });
+	assert.deepEqual(notices.slice(-1), ["CheckSorted is on for this note."]);
+
+	// No rule at all: as before, only the property changes.
+	const s = withVault([]);
+	await s.toggleNote({ path: "a.md" });
+	assert.deepEqual(s.properties, { "a.md": { checksorted: "off" } });
+	assert.equal(s.saved, 0);
+});
+
 check("commands in a folder that is off change nothing and say why", () => {
 	const q = inFolders(["Journal"]);
 	q.fileOf = () => ({ path: "Journal/a.md" });
@@ -171,4 +315,4 @@ check("\"Remove duplicate items\" still only applies to shopping lists", () => {
 	assert.deepEqual(r.notices, ["This note is not a shopping list."]);
 });
 
-report("off");
+Promise.all(pending).then(() => report("off"));
