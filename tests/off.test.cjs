@@ -434,6 +434,67 @@ checkAsync("renaming or deleting a note carries its shopping list rule along", a
 	assert.deepEqual(q.settings.shoppingLists, ["Shopping"]);
 });
 
+// ---- Settings changed by sync ----
+
+// A plugin whose settings file is replaced from outside, as sync does.
+function withSettingsFile(inUse) {
+	const q = withVault(inUse.offFolders ?? [], inUse.onFolders ?? []);
+	q.redrawn = 0;
+	q.app.workspace.updateOptions = () => { q.redrawn++; };
+	q.app.workspace.getActiveViewOfType = () => null;
+	q.updateRibbonIcon = () => {};
+	q.updateStatusBar = () => {};
+	q.file = null; // what is on disk
+	q.loadData = async () => {
+		if (q.file === "throws") throw new SyntaxError("Unexpected end of JSON input");
+		return q.file;
+	};
+	q.saveSettings = async () => { q.file = JSON.parse(JSON.stringify(q.settings)); };
+	return q;
+}
+
+checkAsync("a choice synced from another device applies without a reload", async () => {
+	// This device still thinks the whole vault is off.
+	const q = withSettingsFile({ offFolders: ["/"] });
+	assert.equal(profileAt(q, "Life/Groceries.md"), "off");
+	// Another device turned the note on and sync brought its settings file.
+	q.file = { offFolders: ["/"], onFolders: ["Life/Groceries.md"], shoppingLists: ["Life/Packing.md"], autoMove: false };
+	await q.onExternalSettingsChange();
+	assert.equal(profileAt(q, "Life/Groceries.md"), null);
+	assert.equal(profileAt(q, "Life/Packing.md"), "shopping-list");
+	assert.equal(profileAt(q, "Life/Other.md"), "off");
+	assert.equal(q.settings.autoMove, false);
+	// Settings the file does not mention keep their defaults.
+	assert.equal(q.settings.completedAreaName, "Completed");
+	assert.deepEqual(q.settings.removeDatesIn, []);
+	assert.equal(q.redrawn, 1);
+});
+
+checkAsync("a save after a synced change keeps what the other device chose", async () => {
+	const q = withSettingsFile({ offFolders: ["/"] });
+	q.file = { offFolders: ["/"], onFolders: ["Life/Groceries.md"] };
+	await q.onExternalSettingsChange();
+	// A change made here afterwards is added to it, not written over it.
+	await q.setRule("Life/Fun/Games.md", false);
+	assert.deepEqual(q.file.onFolders, ["Life/Groceries.md", "Life/Fun/Games.md"]);
+	assert.deepEqual(q.file.offFolders, ["/"]);
+});
+
+checkAsync("a settings file that cannot be read leaves the settings in use alone", async () => {
+	// Obsidian hands over nothing for a file caught half written, or one that
+	// is gone. Taking that over would reset everything to the defaults.
+	for (const unreadable of [null, undefined, "", [], "throws"]) {
+		const q = withSettingsFile({ offFolders: ["/"], onFolders: ["a.md"] });
+		const before = q.settings;
+		q.file = unreadable;
+		await q.onExternalSettingsChange();
+		assert.equal(q.settings, before);
+		assert.equal(q.redrawn, 0);
+		assert.equal(profileAt(q, "a.md"), null);
+		assert.equal(profileAt(q, "b.md"), "off");
+	}
+});
+
 check("commands in a folder that is off change nothing and say why", () => {
 	const q = inFolders(["Journal"]);
 	q.fileOf = () => ({ path: "Journal/a.md" });

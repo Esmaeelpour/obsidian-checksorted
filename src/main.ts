@@ -791,7 +791,10 @@ export default class CheckSortedPlugin extends Plugin {
 	// ---- Settings ----
 
 	async loadSettings() {
-		const stored = (await this.loadData()) as Partial<CheckSortedSettings> | null;
+		this.useSettings((await this.loadData()) as Partial<CheckSortedSettings> | null);
+	}
+
+	private useSettings(stored: Partial<CheckSortedSettings> | null): void {
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, stored);
 		// Never share the default arrays between the defaults and live settings.
 		this.settings.offFolders = [...(this.settings.offFolders ?? [])];
@@ -802,5 +805,31 @@ export default class CheckSortedPlugin extends Plugin {
 
 	async saveSettings() {
 		await this.saveData(this.settings);
+	}
+
+	// Sync, or another program, replaced the settings file. Obsidian calls
+	// this with the new file in place. Take over what it says, so that a
+	// choice made on another device applies here at once, and so that the
+	// next save from here does not write an old copy back over it.
+	async onExternalSettingsChange(): Promise<void> {
+		let stored: unknown;
+		try {
+			stored = await this.loadData();
+		} catch {
+			stored = null;
+		}
+		// A file that is missing or cannot be read, such as one caught halfway
+		// through being written, comes back empty. Taking that over would
+		// reset every setting, so the settings in use stay. Obsidian calls
+		// again when the file changes once more.
+		if (!stored || typeof stored !== "object" || Array.isArray(stored)) return;
+		this.useSettings(stored);
+		this.updateRibbonIcon();
+		this.updateStatusBar();
+		this.refreshStatusBar();
+		this.resetAutoMoveTracking();
+		// Redraw what the plugin adds to open editors, and the settings page.
+		this.app.workspace.updateOptions();
+		this.settingTab.update();
 	}
 }

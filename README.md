@@ -73,7 +73,7 @@ CheckSorted works everywhere by default, and you decide where it should not.
 - **Only a few places:** on the same page, turn off the whole vault and list the folders and notes where CheckSorted should work.
 - **The most specific rule wins:** a note's own `checksorted` property first, then a rule for that note, then the closest listed folder. The property is optional: add `checksorted: off` or `checksorted: on` to a note yourself if you want the choice to travel with the note.
 
-The lists follow your folders and notes when you rename or move them in Obsidian.
+The lists follow your folders and notes when you rename or move them in Obsidian. If you sync your Obsidian settings between devices, a choice made on one device applies on the others as soon as the settings arrive, with no need to reload the plugin.
 
 Kanban boards and Excalidraw drawings are other plugins' data stored as Markdown, so CheckSorted always leaves them alone.
 
